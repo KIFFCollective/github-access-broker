@@ -2,7 +2,7 @@
 
 One line per non-obvious choice, newest at the bottom.
 
-- 2026-12-02: Framework pinned to `apps@0.0.1-beta.122`, the version `executor apps framework` reports for executor.troupe.nexus (server `2.0.0-beta.41`). The public docs describe `beta.148`; features missing in 122 (secrets `guide`, field descriptions) are not used.
+- 2026-12-02: Framework first pinned to `apps@0.0.1-beta.122` (host `2.0.0-beta.41`). Superseded below.
 - 2026-12-02: `allowed_repositories` is enforced, not advisory (maintainer decision).
 - 2026-12-02: Repository owner must equal the installation account. GitHub's token API takes bare repo names, so `other/web` could otherwise match `acme/web`.
 - 2026-12-02: One GitHub App per Executor app. Executor account slots are fixed per app and a tool cannot choose an account per call; `.many()` is documented for user scope only.
@@ -21,3 +21,4 @@ One line per non-obvious choice, newest at the bottom.
 - 2026-12-02: Personal-account installations get a warning, not a refusal, matching "may fail or behave poorly; unsupported".
 - 2026-12-02: Tooling follows TECH_STACK (pnpm, Vite+, TypeScript 7) without Void. Tests use `node:sqlite` with the real migrations as a stand-in for `ctx.sql`.
 - 2026-12-02: App imports use `.js` extensions (Executor builds with NodeNext), unlike the stack's `.ts` rule.
+- 2026-12-02: Host upgraded to Executor `2.0.0-beta.79`; framework pin raised to `apps@0.0.1-beta.148`. Added the account form `guide` and field titles/descriptions (setup help does not change the provider identity; no account was linked yet).
