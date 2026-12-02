@@ -1,0 +1,118 @@
+# Set up the GitHub App
+
+This guide creates a GitHub App on an organization, installs it on a sandbox repository, links
+it to the broker in Executor, and creates the first agent identity. It takes about 15 minutes.
+
+You need: owner rights on a GitHub organization (a free organization works), and edit rights on
+the **Git Identity Broker** app in Executor.
+
+## 1. Pick an organization and a sandbox repository
+
+The broker is designed for organization installations; personal accounts are unsupported in v1.
+
+1. Use an existing organization, or create a free one at <https://github.com/organizations/plan>.
+2. Create a repository for testing, for example `<org>/agent-passport-sandbox`. Tick
+   **Add a README file** so it has a `main` branch to clone.
+
+## 2. Create the GitHub App
+
+1. Open `https://github.com/organizations/<org>/settings/apps/new`
+   (Organization **Settings** > **Developer settings** > **GitHub Apps** > **New GitHub App**).
+2. **GitHub App name**: choose it carefully. Its slug becomes the bot's name in commit history,
+   for example `acme-agents` shows as `acme-agents[bot]`.
+3. **Homepage URL**: any URL, for example your organization's GitHub page.
+4. **Webhook**: untick **Active**. The broker does not use webhooks.
+5. **Repository permissions** (these are the ceiling; the broker asks for less per token):
+   - **Contents**: Read and write
+   - **Pull requests**: Read and write
+   - **Metadata**: Read-only (GitHub sets this automatically)
+   - Optional: **Workflows**: Read and write, only if agents must edit `.github/workflows/`.
+6. **Organization** and **Account permissions**: leave all at **No access**.
+7. **Where can this GitHub App be installed?**: **Only on this account**.
+8. Click **Create GitHub App**.
+
+## 3. Note the App ID and generate a private key
+
+1. On the App's **General** page, copy the **App ID** (a number). The **Client ID** (`Iv1...`)
+   also works; use either.
+2. Under **Private keys**, click **Generate a private key**. A `.pem` file downloads.
+
+Treat the `.pem` file as a secret. After step 5, delete it or move it into your password
+manager. Never commit it (the repository's `.gitignore` already ignores `*.pem`).
+
+## 4. Install the App on the sandbox repository
+
+1. In the App's left sidebar, click **Install App**, then **Install** next to your organization.
+2. Choose **Only select repositories** and pick the sandbox repository. Click **Install**.
+3. You land on `https://github.com/organizations/<org>/settings/installations/<number>`.
+   That number is the **installation ID**. Copy it.
+
+## 5. Link the App to the broker in Executor
+
+1. Open <https://executor.troupe.nexus>, go to **Apps** > **Git Identity Broker** >
+   **Accounts**.
+2. Connect a new account for the **githubApp** requirement and fill in:
+   - **appId**: the App ID (or Client ID) from step 3.
+   - **privateKey**: open the `.pem` file in a text editor and paste its entire contents,
+     including the `-----BEGIN RSA PRIVATE KEY-----` and `-----END RSA PRIVATE KEY-----` lines.
+     If the field turns line breaks into spaces, that is fine; the broker handles it.
+   - **defaultInstallationId** (optional): the installation ID from step 4.
+3. Save. The account check signs a JWT with the key and reads the App from GitHub. It should
+   show **Signed in as `<slug>[bot]`**. If it fails, re-check the App ID and that you pasted the
+   whole key.
+
+The connect form warns that the app can read the private key. That is expected: the broker must
+read it to sign the App JWT. It never returns it from a tool.
+
+## 6. Create the first agent identity
+
+Run this from an Executor MCP client or the CLI. It asks for approval on every call.
+
+```js
+await tools["git-identity-broker"].upsert_agent_identity({
+  name: "frontend-agent",
+  display_name: "Frontend agent",
+  allowed_repositories: ["<org>/agent-passport-sandbox"],
+});
+```
+
+With the CLI:
+
+```sh
+executor login --host https://executor.troupe.nexus
+executor call 'tools["git-identity-broker"].upsert_agent_identity' \
+  --input '{"name":"frontend-agent","allowed_repositories":["<org>/agent-passport-sandbox"]}'
+# then approve the printed request in the browser, or:
+executor resume <requestId> --action accept
+```
+
+The result shows the cached `bot_login` and `bot_user_id`, and the installation ID the identity
+will use.
+
+## 7. Check it
+
+1. Call `health_check`. It should return `"ok": true` and a `mint_checks` entry with
+   `"can_mint": true` for your installation.
+2. Run the end-to-end smoke test from this repository:
+
+   ```sh
+   node scripts/smoke-push.mjs --agent frontend-agent --repo <org>/agent-passport-sandbox
+   ```
+
+   It pushes a commit to a temporary branch, prints how GitHub attributed it (expect author and
+   committer `<slug>[bot]`, `verified: false`), and deletes the branch.
+
+## Troubleshooting
+
+| Error code                  | Usual cause                                                     |
+| --------------------------- | --------------------------------------------------------------- |
+| `github_auth_failed`        | App ID does not match the key, or the key was deleted on GitHub |
+| `clock_skew`                | The Executor host's clock is off; fix NTP                       |
+| `installation_not_found`    | Wrong installation ID, or the App was uninstalled               |
+| `insufficient_permissions`  | Requested a permission or repository the installation lacks     |
+| `repository_owner_mismatch` | Repository belongs to a different account than the installation |
+| `repository_not_allowed`    | Repository is not in the agent's `allowed_repositories`         |
+| `account_mismatch`          | The linked App account changed; save the identity again         |
+
+If the organization has rulesets or branch protection on `main`, push to a branch and open a
+pull request, or add the App to the bypass list.

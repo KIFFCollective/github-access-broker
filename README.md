@@ -1,0 +1,112 @@
+# Agent Passport: Git Agent Identity Broker
+
+An [Executor](https://executor.sh/) app that gives an AI agent on a fresh VM, container or
+worktree one simple way to get:
+
+- a short-lived (at most one hour) GitHub App installation token for company repositories,
+- a defined commit identity, and
+- no long-lived secrets in the agent process.
+
+Agents call it over MCP. The GitHub App private key stays in Executor's account storage and
+never appears in tool results. This is a credentials and identity broker, not a git server: once
+an agent has a session, it uses ordinary git, `gh` or GitHub tools.
+
+The full contract is in [docs/SPEC.md](docs/SPEC.md). Setting up the GitHub App is in
+[docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
+
+## Tools
+
+| Tool                      | Kind     | Approval            | Purpose                                                  |
+| ------------------------- | -------- | ------------------- | -------------------------------------------------------- |
+| `prepare_git_session`     | mutation | none (configurable) | Main entrypoint: token, identity, `git_env`, usage notes |
+| `mint_installation_token` | mutation | none (configurable) | Bare token, optional agent metadata                      |
+| `get_agent_identity`      | query    | none                | Read one identity                                        |
+| `list_agent_identities`   | query    | none                | List identities                                          |
+| `upsert_agent_identity`   | mutation | always              | Create or update an identity (admin)                     |
+| `health_check`            | query    | none                | Prove the App can authenticate and mint                  |
+| `list_mint_audit`         | query    | none                | Read the mint audit log (admin)                          |
+
+Every mint attempt is audited (agent, requested and granted scope, outcome, expiry, caller
+note). Token values are never stored.
+
+## Attribution and limitations
+
+Read these before relying on the broker. They are part of the contract.
+
+**Attribution.** When `as_bot_identity` is true (the default), author and committer are the
+GitHub App's bot (`<slug>[bot]`, `<id>+<slug>[bot]@users.noreply.github.com`), so GitHub shows
+the App's bot for the commit. Multiple logical agents sharing that App are not distinct GitHub
+users. Commits made with `git commit` and pushed over HTTPS are not signed, so GitHub does not
+mark them Verified; this app does not provide SSH/GPG "Verified" commits in the agentsign sense
+and does not ship `allowed_signers` enforcement. Custom author/committer values are soft labels
+only and carry no platform verification.
+
+**Limitations.**
+
+- **Org-first.** Designed for GitHub App installations on organizations. Personal-account
+  repositories may fail or behave poorly and are unsupported in v1.
+- **Shared bot face.** The default mode shares one App bot identity across logical agents. The
+  agent name travels in tool output and an optional, unenforced `Agent:` commit trailer.
+- **No PAT minting.** Machine-user and fine-grained PAT flows are out of scope.
+- **No host takeover.** Unlike agentsign, this does not install global credential helpers or
+  refuse human git on the machine. The agent must apply `git_env` (or the helper snippet).
+- **Token visibility.** The installation token is returned to the agent so git can use it. The
+  App key is what is protected, not the token.
+- **Signing.** Commit signing is not provided in v1.
+- **One App per Executor app.** An Executor app has one GitHub App account slot. To broker a
+  second GitHub App, copy the Executor app and link the other App there.
+
+## Develop
+
+Requires Node 26 (or 24) and pnpm 12.
+
+```sh
+pnpm install
+pnpm check       # format, lint and type check (Vite+)
+pnpm typecheck   # tsc over app/, test/ (strict, NodeNext like Executor's build)
+pnpm test        # unit tests; GitHub is mocked, SQLite is node:sqlite
+```
+
+Layout:
+
+```
+app/                 the deployable Executor app (uploaded as-is; node_modules is skipped)
+  index.ts           defineApp: requirements and router
+  provider.ts        the GitHub App account (App ID, raw private key, default installation)
+  tools.ts           thin tool wrappers with schemas, annotations and approvals
+  services/          all business logic: JWT, GitHub API, scoping, identities, audit, session
+  migrations/        SQLite schema, applied on deploy (never edit an applied file)
+  skills/            SKILL.md shipped to agents
+test/                unit tests
+scripts/             deploy and the manual end-to-end smoke test
+docs/                SPEC, DECISIONS, TODO, REFERENCES, ISSUES, roadmap, setup guide
+```
+
+## Deploy
+
+`executor.json` names the Executor host and app. Sign in once, then deploy:
+
+```sh
+npm i -g executor@beta
+executor apps login --host https://executor.troupe.nexus
+pnpm run deploy      # runs check and test, then executor apps deploy --files ./app
+```
+
+`app/package.json` pins `apps` to the exact version `executor apps framework` reports for the
+host. Update it (and the root dev dependency) when the host upgrades.
+
+## End-to-end smoke test
+
+After linking the GitHub App and creating an identity (see the setup guide):
+
+```sh
+executor login --host https://executor.troupe.nexus
+node scripts/smoke-push.mjs --agent frontend-agent --repo <org>/<sandbox-repo>
+```
+
+It clones into a temporary folder with an empty `HOME`, commits, pushes a branch, prints how
+GitHub attributed the commit, and deletes the branch.
+
+## License
+
+AGPL-3.0. See [LICENSE.md](LICENSE.md).

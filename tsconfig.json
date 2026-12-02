@@ -1,0 +1,17 @@
+{
+  // Editor and `pnpm typecheck` settings. Executor's own build ignores this file and compiles
+  // app/ with NodeNext resolution, so app imports use explicit `.js` extensions.
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2023", "dom"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": false,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "types": ["node"]
+  },
+  "include": ["app/**/*.ts", "test/**/*.ts", "vite.config.ts"]
+}

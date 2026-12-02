@@ -1,0 +1,23 @@
+# Decisions
+
+One line per non-obvious choice, newest at the bottom.
+
+- 2026-12-02: Framework pinned to `apps@0.0.1-beta.122`, the version `executor apps framework` reports for executor.troupe.nexus (server `2.0.0-beta.41`). The public docs describe `beta.148`; features missing in 122 (secrets `guide`, field descriptions) are not used.
+- 2026-12-02: `allowed_repositories` is enforced, not advisory (maintainer decision).
+- 2026-12-02: Repository owner must equal the installation account. GitHub's token API takes bare repo names, so `other/web` could otherwise match `acme/web`.
+- 2026-12-02: One GitHub App per Executor app. Executor account slots are fixed per app and a tool cannot choose an account per call; `.many()` is documented for user scope only.
+- 2026-12-02: The GitHub App account is app-scoped (`app.accounts`), linked by app editors. Agents never link or see it.
+- 2026-12-02: Private key field is `raw()`; app code must read it to sign. App ID and default installation are `plain()`.
+- 2026-12-02: JWT signed with WebCrypto, PKCS#1 wrapped to PKCS#8 by hand. App code runs in a Worker, so `node:crypto` is not relied on. No JWT library added.
+- 2026-12-02: `git_env` adds env-only `GIT_CONFIG_*` credential helper entries beyond the spec's six variables, so exporting `git_env` alone makes `git push` work with no file written. Needs git 2.31+.
+- 2026-12-02: Default permissions `contents: write`, `pull_requests: write`, `metadata: read`.
+- 2026-12-02: `bot_user_id` fetched unauthenticated from `GET /users/<slug>[bot]` (an App JWT is not accepted there) and cached on the identity.
+- 2026-12-02: `health_check` proves minting by minting a `metadata: read` token and revoking it at once. Simpler than inferring from installation metadata, and it tests the exact path agents use.
+- 2026-12-02: Audit `success` boolean from the spec became `status` (`pending`/`success`/`failure`) for reserve-call-publish.
+- 2026-12-02: Audit IDs are `crypto.randomUUID()` (v4). The stack prefers v7, but no package is added; rows are ordered by `created_at`.
+- 2026-12-02: No caller identity API exists in the framework, so audit `caller_info` holds the linked account ID and an optional `caller_note` input. Executor's Activity log records the real caller per call.
+- 2026-12-02: Added `list_mint_audit` (read-only) so the audit is readable without database access. Not in the spec's tool table.
+- 2026-12-02: Mint approval is a code constant (`MINT_APPROVAL`, default `never()`). Approval rules receive only the tool input, so a runtime setting cannot drive them.
+- 2026-12-02: Personal-account installations get a warning, not a refusal, matching "may fail or behave poorly; unsupported".
+- 2026-12-02: Tooling follows TECH_STACK (pnpm, Vite+, TypeScript 7) without Void. Tests use `node:sqlite` with the real migrations as a stand-in for `ctx.sql`.
+- 2026-12-02: App imports use `.js` extensions (Executor builds with NodeNext), unlike the stack's `.ts` rule.
