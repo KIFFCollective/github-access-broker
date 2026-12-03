@@ -83,6 +83,8 @@ Layout:
 app/                 the deployable Executor app (uploaded as-is; node_modules is skipped)
   index.ts           defineApp: requirements and router
   icons.ts           the app icon (light and dark SVG)
+  schemas.ts         output schemas shared by tools and the admin page
+  ui/                the admin page (React): agents, audit, health
   provider.ts        the GitHub App account (App ID, raw private key, default installation)
   tools.ts           thin tool wrappers with schemas, annotations and approvals
   services/          all business logic: JWT, GitHub API, scoping, identities, audit, session

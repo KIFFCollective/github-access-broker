@@ -87,6 +87,26 @@ describe("upsert_agent_identity", () => {
     expect(cleared.identity.allowed_repositories).toBeUndefined();
   });
 
+  it("accepts an owner wildcard for the installation's account", async () => {
+    const sql = createTestSql();
+    const { runtime, calls } = fakeGitHub();
+    const result = await seed(sql, runtime, { allowedRepositories: ["acme/*"] });
+    expect(result.identity.allowed_repositories).toEqual(["acme/*"]);
+    await expect(seed(sql, runtime, { allowedRepositories: ["other/*"] })).rejects.toThrow(
+      /repository_owner_mismatch/,
+    );
+    const minted = await prepareGitSession(
+      creds,
+      runtime,
+      sql,
+      session("frontend-agent", { repositories: ["acme/fresh-fork"] }),
+    );
+    expect(minted.repositories).toEqual(["acme/fresh-fork"]);
+    expect(calls.filter((c) => c.path.endsWith("/access_tokens")).at(-1)?.body).toMatchObject({
+      repositories: ["fresh-fork"],
+    });
+  });
+
   it("refuses allowed repositories outside the installation's account", async () => {
     const sql = createTestSql();
     const { runtime } = fakeGitHub();

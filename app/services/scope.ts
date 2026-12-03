@@ -6,6 +6,10 @@
  *   GitHub's API takes bare names and would otherwise silently match a same-named repository.
  * - An identity's `allowed_repositories` is enforced: a request outside it fails closed. With no
  *   request, the token is limited to that list.
+ * - An allowed entry `owner/*` matches every repository of that owner, including ones created
+ *   later (such as new forks). With a wildcard and no request, the token is not narrowed, so it
+ *   covers everything the installation can see; callers get a warning and should pass
+ *   repositories. Requests themselves never contain wildcards.
  * - Permissions default to the identity's `default_permissions`, else DEFAULT_PERMISSIONS.
  */
 
@@ -48,14 +52,51 @@ export function formatRepository(ref: RepositoryRef): string {
   return `${ref.owner}/${ref.name}`;
 }
 
-/** Normalise and de-duplicate a stored or requested repository list. */
+export const WILDCARD = "*";
+
+/** Parse an `allowed_repositories` entry: `owner/name` or `owner/*`. */
+export function parseAllowedEntry(input: string): RepositoryRef {
+  const trimmed = input.trim();
+  if (trimmed.endsWith(`/${WILDCARD}`)) {
+    const owner = trimmed.slice(0, -2);
+    if (!REPO_PART.test(owner)) {
+      throw new BrokerError(
+        "invalid_input",
+        `"${input}" is not a valid owner wildcard, such as "acme/*".`,
+      );
+    }
+    return { owner, name: WILDCARD };
+  }
+  return parseRepository(trimmed);
+}
+
+export function isWildcard(ref: RepositoryRef): boolean {
+  return ref.name === WILDCARD;
+}
+
+/** Normalise and de-duplicate a requested repository list (no wildcards). */
 export function normaliseRepositoryList(inputs: readonly string[]): string[] {
+  return dedupe(inputs.map((input) => formatRepository(parseRepository(input))));
+}
+
+/** Normalise and de-duplicate an `allowed_repositories` list (wildcards allowed). */
+export function normaliseAllowedList(inputs: readonly string[]): string[] {
+  return dedupe(inputs.map((input) => formatRepository(parseAllowedEntry(input))));
+}
+
+function dedupe(fullNames: readonly string[]): string[] {
   const seen = new Map<string, string>();
-  for (const input of inputs) {
-    const full = formatRepository(parseRepository(input));
+  for (const full of fullNames) {
     seen.set(full.toLowerCase(), full);
   }
   return [...seen.values()];
+}
+
+/** Whether `full` (owner/name) is covered by an allowed list, exactly or by an owner wildcard. */
+export function isAllowed(full: string, allowed: readonly string[]): boolean {
+  const ref = parseRepository(full);
+  const wanted = new Set([full.toLowerCase(), `${ref.owner}/${WILDCARD}`.toLowerCase()]);
+  return allowed.some((entry) => wanted.has(entry.toLowerCase()));
 }
 
 export interface RepositoryScope {
@@ -72,22 +113,24 @@ export function resolveRepositories(options: {
 }): RepositoryScope {
   const allowed = options.allowed ?? [];
   const requested = options.requested ?? [];
-  const chosen = requested.length > 0 ? requested : allowed;
-  if (chosen.length === 0) {
-    return { names: undefined, fullNames: [] };
+  if (requested.length === 0) {
+    const wildcards = allowed.map(parseAllowedEntry).filter(isWildcard);
+    if (allowed.length === 0 || wildcards.length > 0) {
+      // A wildcard owner was checked against the installation when it was saved, so an
+      // unnarrowed token stays within that owner. Re-check in case the installation changed.
+      for (const ref of wildcards) {
+        assertOwner(ref, options.installationOwner);
+      }
+      return { names: undefined, fullNames: [] };
+    }
   }
 
-  const allowedSet = new Set(allowed.map((repo) => repo.toLowerCase()));
+  const chosen = requested.length > 0 ? requested : allowed;
   const refs = normaliseRepositoryList(chosen).map(parseRepository);
   for (const ref of refs) {
     const full = formatRepository(ref);
-    if (ref.owner.toLowerCase() !== options.installationOwner.toLowerCase()) {
-      throw new BrokerError(
-        "repository_owner_mismatch",
-        `${full} is not owned by ${options.installationOwner}, the account this installation belongs to. Use the installation for ${ref.owner}, or request repositories under ${options.installationOwner}.`,
-      );
-    }
-    if (allowedSet.size > 0 && !allowedSet.has(full.toLowerCase())) {
+    assertOwner(ref, options.installationOwner);
+    if (allowed.length > 0 && !isAllowed(full, allowed)) {
       throw new BrokerError(
         "repository_not_allowed",
         `${full} is not in this agent's allowed_repositories. Ask an operator to add it with upsert_agent_identity.`,
@@ -95,6 +138,16 @@ export function resolveRepositories(options: {
     }
   }
   return { names: refs.map((ref) => ref.name), fullNames: refs.map(formatRepository) };
+}
+
+function assertOwner(ref: RepositoryRef, installationOwner: string): void {
+  if (ref.owner.toLowerCase() !== installationOwner.toLowerCase()) {
+    const full = formatRepository(ref);
+    throw new BrokerError(
+      "repository_owner_mismatch",
+      `${full} is not owned by ${installationOwner}, the account this installation belongs to. Use the installation for ${ref.owner}, or request repositories under ${installationOwner}.`,
+    );
+  }
 }
 
 /** Validate a permission map: names like `contents`, levels `read`, `write` or `admin`. */

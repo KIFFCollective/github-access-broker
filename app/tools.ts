@@ -22,6 +22,17 @@ import {
 } from "apps";
 import { always, never } from "apps/operations/approval";
 import { icons } from "./icons.js";
+import {
+  auditListSchema,
+  deleteOutputSchema,
+  healthSchema,
+  identityListSchema,
+  identitySchema,
+  installationSchema,
+  permissionsSchema,
+  sessionOutputSchema,
+  upsertOutputSchema,
+} from "./schemas.js";
 import { githubApp, toAppCredentials } from "./provider.js";
 import {
   deleteAgentIdentity,
@@ -60,70 +71,12 @@ function credentials(ctx: Query | Mutation) {
   return toAppCredentials(ctx.app.accounts.githubApp);
 }
 
-// Shared schemas -------------------------------------------------------------------------------
-
-const permissionsSchema = record(string());
-
-const installationSchema = object({
-  id: number(),
-  account: string(),
-  account_type: string(),
-  repository_selection: string(),
-  suspended: boolean(),
-});
-
-const identitySchema = object({
-  name: string(),
-  display_name: string(),
-  tier: string(),
-  github_app_account_id: string(),
-  installation_id: number().optional(),
-  bot_login: string().optional(),
-  bot_user_id: number().optional(),
-  author_name: string().optional(),
-  author_email: string().optional(),
-  committer_name: string().optional(),
-  committer_email: string().optional(),
-  default_permissions: permissionsSchema.optional(),
-  allowed_repositories: array(string()).optional(),
-  metadata: json(),
-  active: boolean(),
-  created_at: string(),
-  updated_at: string(),
-});
-
 const mintInputFields = {
   repositories: array(string()).optional(),
   permissions: permissionsSchema.optional(),
   installation_id: number().optional(),
   caller_note: string().optional(),
 };
-
-const sessionOutputSchema = object({
-  session_id: string(),
-  token: string(),
-  expires_at: string(),
-  permissions: permissionsSchema,
-  repositories: array(string()),
-  repository_selection: string(),
-  installation: installationSchema,
-  identity: object({
-    agent: string(),
-    display_name: string(),
-    tier: string(),
-    author_name: string(),
-    author_email: string(),
-    committer_name: string(),
-    committer_email: string(),
-    bot_login: string(),
-    identity_source: string(),
-    suggested_trailer: string(),
-    attribution_note: string(),
-  }),
-  git_env: record(string()),
-  credential_helper_snippet: string(),
-  usage_notes: array(string()),
-});
 
 // Tools ----------------------------------------------------------------------------------------
 
@@ -244,7 +197,7 @@ export const list_agent_identities = query(
       "List every configured logical agent identity, active or not. Contains no secrets.",
     annotations: { readOnlyHint: true, openWorldHint: false },
     input: object({}),
-    output: object({ identities: array(identitySchema) }),
+    output: identityListSchema,
   },
   async (ctx: Query) => listAgentIdentities(ctx.sql),
 );
@@ -256,7 +209,7 @@ export const upsert_agent_identity = mutation(
       "Admin: create or update a logical agent identity by name (idempotent). Requires approval on every call.",
       "Omitted fields keep their stored values; an empty string, empty list, empty object or installation_id 0 clears a field.",
       "The identity is bound to the currently linked GitHub App account. The App bot's login and user ID are looked up and cached; the installation is checked and filled in automatically when the App has exactly one.",
-      "allowed_repositories ('owner/name') is enforced on every mint. Custom author/committer values apply only when callers pass as_bot_identity: false and are unverified labels.",
+      "allowed_repositories ('owner/name', or 'owner/*' for every repository of that owner, including future forks) is enforced on every mint. Custom author/committer values apply only when callers pass as_bot_identity: false and are unverified labels.",
       "metadata.trailer_email, when set, is added to the suggested 'Agent:' commit trailer.",
     ].join(" "),
     annotations: {
@@ -279,7 +232,7 @@ export const upsert_agent_identity = mutation(
       metadata: record(json()).optional(),
       active: boolean().optional(),
     }),
-    output: object({ identity: identitySchema, created: boolean(), warnings: array(string()) }),
+    output: upsertOutputSchema,
   },
   async (ctx: Mutation, input) =>
     upsertAgentIdentity(credentials(ctx), runtime(ctx), ctx.sql, {
@@ -310,7 +263,7 @@ export const delete_agent_identity = mutation(
     },
     approval: always(),
     input: object({ agent: string({ minLength: 1 }) }),
-    output: object({ deleted: string(), sessions_deleted: number() }),
+    output: deleteOutputSchema,
   },
   async (ctx: Mutation, input) => deleteAgentIdentity(ctx.sql, input.agent),
 );
@@ -322,22 +275,7 @@ export const health_check = query(
       "Check that the linked GitHub App authenticates, list its installations, and prove it can mint for every installation that active identities use (each check mints a metadata:read token and revokes it immediately; no token is returned). Also reports identities that need to be saved again.",
     annotations: { readOnlyHint: true, openWorldHint: true },
     input: object({}),
-    output: object({
-      ok: boolean(),
-      app: object({
-        id: number(),
-        slug: string(),
-        name: string(),
-        owner: string().optional(),
-        bot_login: string(),
-      }).optional(),
-      installations: array(installationSchema),
-      mint_checks: array(
-        object({ installation_id: number(), can_mint: boolean(), problem: string().optional() }),
-      ),
-      identities: array(object({ name: string(), active: boolean(), issues: array(string()) })),
-      problems: array(string()),
-    }),
+    output: healthSchema,
   },
   async (ctx: Query) => healthCheck(credentials(ctx), runtime(ctx), ctx.sql),
 );
@@ -353,7 +291,7 @@ export const list_mint_audit = query(
       status: string().optional(),
       limit: number().default(50),
     }),
-    output: object({ entries: array(json()) }),
+    output: auditListSchema,
   },
   async (ctx: Query, input) => {
     if (!Number.isInteger(input.limit) || input.limit < 1 || input.limit > 200) {

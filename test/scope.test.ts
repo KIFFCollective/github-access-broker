@@ -3,6 +3,7 @@ import {
   DEFAULT_PERMISSIONS,
   parseRepository,
   resolvePermissions,
+  normaliseAllowedList,
   resolveRepositories,
 } from "../app/services/scope.js";
 
@@ -68,6 +69,53 @@ describe("resolveRepositories", () => {
         installationOwner: "acme",
       }),
     ).toThrow(/repository_owner_mismatch/);
+  });
+});
+
+describe("owner wildcards in allowed_repositories", () => {
+  it("normalises and validates wildcard entries", () => {
+    expect(normaliseAllowedList(["acme/*", "Acme/*", "acme/web"])).toEqual(["Acme/*", "acme/web"]);
+    expect(() => normaliseAllowedList(["*/*"])).toThrow(/invalid_input/);
+    expect(() => normaliseAllowedList(["acme/we*"])).toThrow(/invalid_input/);
+  });
+
+  it("allows any repository of the wildcard owner, including ones created later", () => {
+    const scope = resolveRepositories({
+      requested: ["acme/new-fork"],
+      allowed: ["acme/*"],
+      installationOwner: "acme",
+    });
+    expect(scope.names).toEqual(["new-fork"]);
+  });
+
+  it("does not narrow the token when nothing is requested", () => {
+    expect(
+      resolveRepositories({ requested: undefined, allowed: ["acme/*"], installationOwner: "acme" }),
+    ).toEqual({ names: undefined, fullNames: [] });
+  });
+
+  it("still refuses other owners and wildcards in requests", () => {
+    expect(() =>
+      resolveRepositories({
+        requested: ["other/web"],
+        allowed: ["acme/*"],
+        installationOwner: "acme",
+      }),
+    ).toThrow(/repository_owner_mismatch/);
+    expect(() =>
+      resolveRepositories({
+        requested: undefined,
+        allowed: ["other/*"],
+        installationOwner: "acme",
+      }),
+    ).toThrow(/repository_owner_mismatch/);
+    expect(() =>
+      resolveRepositories({
+        requested: ["acme/*"],
+        allowed: ["acme/*"],
+        installationOwner: "acme",
+      }),
+    ).toThrow(/invalid_input/);
   });
 });
 

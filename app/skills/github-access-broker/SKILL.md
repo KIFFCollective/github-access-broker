@@ -33,7 +33,8 @@ const s = await tools["github-access-broker"].prepare_git_session({
 If you do not know your agent name, call `list_agent_identities` or ask the person who set you
 up. Defaults when `permissions` is omitted: `contents: write`, `pull_requests: write`,
 `metadata: read`. Requests outside your agent's `allowed_repositories` are refused with
-`repository_not_allowed`.
+`repository_not_allowed`. An operator may allow a whole owner with an entry like `org/*`; then
+always pass `repositories` so your token is narrowed to what you need.
 
 ## Apply the session
 
@@ -104,10 +105,51 @@ commit message (for example `Agent: frontend-agent`) and put the agent name in b
 PR titles. This trailer is a convention only. GitHub does not check it and it gives no
 cryptographic proof.
 
+## Fork a repository, then send a pull request back
+
+Use this when the change belongs in a repository outside your organization (the "upstream"):
+fork it into the organization, work in the fork, and open a pull request back.
+
+This app's token can only reach repositories where the GitHub App is installed, so it can
+neither create the fork nor open the pull request on the upstream. Those two steps need a
+GitHub **user** account. The commits in between still come from this app.
+
+1. **Create the fork in the organization.** Either:
+   - use a GitHub tool connected with a user account, if you have one. In Executor's GitHub
+     app that is `tools.github.api.repos.createFork` with
+     `{ path: { owner, repo }, body: { organization: "<org>" } }` (or
+     `tools.github.mcp.fork_repository`). It acts as that person and may ask them to approve;
+     or
+   - ask a person to fork it in the GitHub web interface into the organization, and wait for
+     them to give you the fork's name.
+
+   Forking takes a few seconds. If the next step fails with `installation_not_found` or a 404
+   right away, wait and try again.
+
+2. **Get push access to the fork** with `prepare_git_session({ agent, repositories:
+   ["<org>/<fork>"] })`. This needs the GitHub App installed on all of the organization's
+   repositories and the fork covered by your `allowed_repositories` (for example `<org>/*`).
+   A `[repository_not_allowed]` error means an operator has to add it.
+3. **Work in the fork.** Clone `https://github.com/<org>/<fork>.git`, create a branch, commit,
+   and push the branch to the fork. To bring the fork up to date with the upstream first,
+   call GitHub's `POST /repos/<org>/<fork>/merge-upstream` with `{ "branch": "<base>" }`
+   (`gh api -X POST repos/<org>/<fork>/merge-upstream -f branch=<base>`); it needs only access
+   to the fork.
+4. **Open the pull request on the upstream.** Either:
+   - use the user-connected GitHub tool: `tools.github.api.pulls.create` with
+     `{ path: { owner: "<upstream-owner>", repo: "<upstream-repo>" }, body: { title, body,
+     head: "<org>:<branch>", base: "<base>" } }`; or
+   - give the person this link to open it themselves:
+     `https://github.com/<upstream-owner>/<upstream-repo>/compare/<base>...<org>:<branch>?expand=1`.
+
+Be accurate about who did what: the fork and the pull request belong to the user account that
+created them; the commits are attributed to the App's bot. Put your agent name in the pull
+request description.
+
 ## Limits
 
 - Organization installations only. Personal-account repositories are unsupported.
-- Work in branches of the org's repositories. Forking a repository outside the App's
-  installations, or opening a pull request to one, does not work with this token.
+- Inside the organization, work in branches rather than forks. For outside repositories, see
+  "Fork a repository, then send a pull request back".
 - The token is meant for you to use. Keep it out of logs, commit messages and files.
 - This app does not clone, commit or open pull requests; use git, `gh` or a GitHub tool for that.

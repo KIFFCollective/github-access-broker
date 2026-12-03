@@ -37,8 +37,8 @@ import {
   updateBotIdentity,
 } from "./identities.js";
 import {
-  normaliseRepositoryList,
-  parseRepository,
+  normaliseAllowedList,
+  parseAllowedEntry,
   resolvePermissions,
   resolveRepositories,
   validatePermissions,
@@ -348,7 +348,7 @@ export async function upsertAgentIdentity(
   }
 
   const allowedRepositories = pick(
-    request.allowedRepositories ? normaliseRepositoryList(request.allowedRepositories) : undefined,
+    request.allowedRepositories ? normaliseAllowedList(request.allowedRepositories) : undefined,
     existing?.allowedRepositories,
     (list) => list.length === 0,
   );
@@ -357,7 +357,7 @@ export async function upsertAgentIdentity(
     const installation = await getInstallation(creds, rt, effectiveInstallation);
     warnings.push(...installationWarnings(installation));
     for (const repo of allowedRepositories ?? []) {
-      if (parseRepository(repo).owner.toLowerCase() !== installation.accountLogin.toLowerCase()) {
+      if (parseAllowedEntry(repo).owner.toLowerCase() !== installation.accountLogin.toLowerCase()) {
         throw new BrokerError(
           "repository_owner_mismatch",
           `${repo} is not owned by ${installation.accountLogin}, the account installation ${effectiveInstallation} belongs to.`,

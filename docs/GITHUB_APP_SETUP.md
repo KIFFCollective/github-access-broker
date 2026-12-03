@@ -121,10 +121,39 @@ roles apart:
 Give each agent runtime only the agent connection. If a machine needs both, use two separate
 connections rather than one with Automatic approval.
 
+## 9. Let agents fork and send pull requests upstream (optional)
+
+GitHub only lets an App token fork a repository, or open a pull request on it, when the App is
+installed on that repository's account too. For outside upstreams, the fork and the pull
+request therefore need a GitHub user account; the broker still handles the commits. The skill
+walks agents through it. To set it up:
+
+1. Install the GitHub App on **All repositories** of the organization, so a new fork is covered
+   as soon as it exists.
+2. Give the agent an owner wildcard, for example `allowed_repositories: ["<org>/*"]`. It
+   matches every repository of that owner, including future forks; agents should still pass
+   `repositories` to narrow each token.
+3. Either fork by hand in the GitHub web interface and give the agent the fork's name, or let
+   the agent fork itself through a GitHub app connected with a user account (such as Executor's
+   GitHub app). If you do that, give the agent a separate connection limited to
+   `repos.createFork` and `pulls.create` (plus `repos.mergeUpstream` if you like), with
+   approval required, because those calls act as that user. Forks and pull requests then show
+   that user as their author; commits show the App's bot.
+
+Without a user-connected tool, the agent pushes to the fork and hands you a compare link to open
+the pull request.
+
+## 10. The admin page
+
+The app has a page in Executor (open the app and choose its page, or call
+`tools.executor.appUi.location`). It lists agents and lets you create, edit, pause, resume
+and delete them, shows the mint audit with filters, and runs the health check. It uses the same
+tools as the CLI, so the same approvals apply, and it never shows a token.
+
 ## Remove an agent
 
 To pause an agent, set `active: false` with `upsert_agent_identity`; it can be re-enabled
-later. To remove it for good, call `delete_agent_identity` (asks for approval). This deletes
+later. To remove it for good, call `delete_agent_identity` (or use the admin page) (asks for approval). This deletes
 the identity and its git sessions; the audit log is kept. Tokens already minted keep working
 until they expire, at most one hour.
 

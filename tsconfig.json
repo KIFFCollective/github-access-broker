@@ -11,7 +11,8 @@
     "exactOptionalPropertyTypes": false,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node"],
+    "jsx": "react-jsx"
   },
-  "include": ["app/**/*.ts", "test/**/*.ts", "vite.config.ts"]
+  "include": ["app/**/*.ts", "app/**/*.tsx", "test/**/*.ts", "vite.config.ts"]
 }
