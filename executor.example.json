@@ -1,0 +1,5 @@
+{
+  "host": "https://executor.example.com",
+  "appId": "app_00000000-0000-0000-0000-000000000000",
+  "slug": "github-access-broker"
+}

@@ -1,9 +1,9 @@
 // Deploy app/ to the Executor app named in executor.json, after the local checks pass.
 // Usage: pnpm run deploy   (sign in first with `executor apps login --host <host>`)
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readExecutorConfig } from "./config.mjs";
 
-const config = JSON.parse(readFileSync(new URL("../executor.json", import.meta.url), "utf8"));
+const config = readExecutorConfig();
 const run = (command, args) =>
   execFileSync(command, args, { stdio: "inherit", shell: process.platform === "win32" });
 

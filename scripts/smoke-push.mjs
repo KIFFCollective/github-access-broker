@@ -9,7 +9,8 @@
 // GitHub, then deletes the branch unless --keep is passed. The token is never printed.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { readExecutorConfig } from "./config.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -26,7 +27,7 @@ if (!values.agent || !values.repo) {
   process.exit(2);
 }
 
-const config = JSON.parse(readFileSync(new URL("../executor.json", import.meta.url), "utf8"));
+const config = readExecutorConfig();
 const input = {
   agent: values.agent,
   repositories: [values.repo],

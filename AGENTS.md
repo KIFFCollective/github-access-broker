@@ -8,7 +8,6 @@ Project: GitHub Access Broker (repo folder `agent-passport`), built as an Execut
 
 - `docs/SPEC.md`: the stable contract. Section 18 holds resolved decisions; section 20 the
   deltas from the shared stack.
-- `docs/TECH_STACK.md`: the shared KIFF stack (guidance; this project is not a Void app).
 - `docs/DECISIONS.md`, `docs/TODO.md`, `docs/REFERENCES.md`, `docs/ISSUES.md`.
 - `app/`: the deployable Executor app. `app/services/` holds all business logic;
   `app/tools.ts` only wraps it.

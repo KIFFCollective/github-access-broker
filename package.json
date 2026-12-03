@@ -1,8 +1,17 @@
 {
-  "name": "agent-passport",
+  "name": "github-access-broker",
   "version": "0.1.0",
   "private": true,
+  "description": "An Executor app that gives AI agents short-lived GitHub App installation tokens and a commit identity, without exposing the App private key.",
+  "homepage": "https://github.com/KIFFCollective/github-access-broker#readme",
+  "bugs": {
+    "url": "https://github.com/KIFFCollective/github-access-broker/issues"
+  },
   "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KIFFCollective/github-access-broker.git"
+  },
   "type": "module",
   "scripts": {
     "check": "vp check",

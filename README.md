@@ -1,5 +1,9 @@
 # GitHub Access Broker
 
+> **Status: beta.** Tested on Executor `2.0.0-beta.79` with `apps@0.0.1-beta.148`. Commits are
+> attributed to a shared GitHub App bot; this project does not provide distinct GitHub users or
+> Verified commits. Not affiliated with or endorsed by GitHub.
+
 An [Executor](https://executor.sh/) app that gives an AI agent on a fresh VM, container or
 worktree one simple way to get:
 
@@ -97,11 +101,14 @@ docs/                SPEC, DECISIONS, TODO, REFERENCES, ISSUES, roadmap, setup g
 
 ## Deploy
 
-`executor.json` names the Executor host and app. Sign in once, then deploy:
+Create an app in your Executor (an empty app named `GitHub Access Broker`, so its slug is
+`github-access-broker`), then copy `executor.example.json` to `executor.json` and fill in your
+host and the app's ID. `executor.json` is ignored by git. Sign in once, then deploy:
 
 ```sh
 npm i -g executor@beta
-executor apps login --host https://executor.troupe.nexus
+cp executor.example.json executor.json   # then edit it
+executor apps login --host https://executor.example.com
 pnpm run deploy      # runs check and test, then executor apps deploy --files ./app
 ```
 
@@ -113,12 +120,16 @@ host. Update it (and the root dev dependency) when the host upgrades.
 After linking the GitHub App and creating an identity (see the setup guide):
 
 ```sh
-executor login --host https://executor.troupe.nexus
+executor login --host https://executor.example.com
 node scripts/smoke-push.mjs --agent frontend-agent --repo <org>/<sandbox-repo>
 ```
 
 It clones into a temporary folder with an empty `HOME`, commits, pushes a branch, prints how
 GitHub attributed the commit, and deletes the branch.
+
+## Security
+
+Please report vulnerabilities privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

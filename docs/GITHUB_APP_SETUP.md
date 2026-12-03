@@ -49,7 +49,7 @@ manager. Never commit it (the repository's `.gitignore` already ignores `*.pem`)
 
 ## 5. Link the App to the broker in Executor
 
-1. Open <https://executor.troupe.nexus>, go to **Apps** > **GitHub Access Broker** >
+1. Open <https://executor.example.com>, go to **Apps** > **GitHub Access Broker** >
    **Accounts**.
 2. Connect a new account for the **githubApp** requirement and fill in:
    - **appId**: the App ID (or Client ID) from step 3.
@@ -79,7 +79,7 @@ await tools["github-access-broker"].upsert_agent_identity({
 With the CLI:
 
 ```sh
-executor login --host https://executor.troupe.nexus
+executor login --host https://executor.example.com
 executor call 'tools["github-access-broker"].upsert_agent_identity' \
   --input '{"name":"frontend-agent","allowed_repositories":["<org>/agent-passport-sandbox"]}'
 # then approve the printed request in the browser, or:

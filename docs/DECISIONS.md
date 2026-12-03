@@ -19,7 +19,7 @@ One line per non-obvious choice, newest at the bottom.
 - 2026-12-02: Added `list_mint_audit` (read-only) so the audit is readable without database access. Not in the spec's tool table.
 - 2026-12-02: Mint approval is a code constant (`MINT_APPROVAL`, default `never()`). Approval rules receive only the tool input, so a runtime setting cannot drive them.
 - 2026-12-02: Personal-account installations get a warning, not a refusal, matching "may fail or behave poorly; unsupported".
-- 2026-12-02: Tooling follows TECH_STACK (pnpm, Vite+, TypeScript 7) without Void. Tests use `node:sqlite` with the real migrations as a stand-in for `ctx.sql`.
+- 2026-12-02: Tooling follows the maintainers' usual web stack (pnpm, Vite+, TypeScript 7) without its Cloudflare parts. Tests use `node:sqlite` with the real migrations as a stand-in for `ctx.sql`.
 - 2026-12-02: App imports use `.js` extensions (Executor builds with NodeNext), unlike the stack's `.ts` rule.
 - 2026-12-02: Host upgraded to Executor `2.0.0-beta.79`; framework pin raised to `apps@0.0.1-beta.148`. Added the account form `guide` and field titles/descriptions (setup help does not change the provider identity; no account was linked yet).
 - 2026-12-03: Every public broker result passes through `jsonSafe` (drops `undefined` keys). Executor beta.79 fails a tool call with an opaque 502 when output holds `undefined`, even for optional schema fields. A test guards all outputs.

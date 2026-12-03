@@ -232,7 +232,7 @@ Read sections 2 and 5 before writing tools. Keep the surface small. Wire real JW
 token and test on an org installation. Keep SKILL.md honest. Do not scope-creep into signing,
 PATs or personal-repo magic.
 
-## 20. Project deltas from docs/TECH_STACK.md
+## 20. Project deltas from the maintainers' usual stack
 
 This is an Executor app, not a Void app on Cloudflare. Kept: pnpm, Vite+ (`vp check`,
 `vp test`), TypeScript 7 strict, the config files, the docs system, the one-service-layer
