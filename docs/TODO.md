@@ -1,7 +1,6 @@
 # TODO
 
-- [ ] **[Operator]** Create the GitHub App, install it on a sandbox repo, and link it in Executor (docs/GITHUB_APP_SETUP.md steps 1 to 5).
-- [ ] **[Operator]** Create the first identity with `upsert_agent_identity` and approve it (step 6).
-- [ ] **[Agent]** Run `health_check` and `scripts/smoke-push.mjs` against the real installation; record results in roadmap M1.
-- [ ] **[Agent]** Check whether Executor's account form keeps PEM line breaks; adjust the setup guide if needed.
 - [ ] **[Operator]** Decide whether agents' Executor connections may use Automatic approval mode. It bypasses the upsert approval, and the CLI connection on this machine is in automatic mode.
+- [ ] **[Operator]** The App is installed on **all** KIFFCollective repositories. Consider limiting the installation to the repositories agents need; `allowed_repositories` is the broker-side limit.
+- [ ] **[Operator]** `frontend-agent` is a smoke-test identity limited to KIFFCollective/testbed. Keep, rename or deactivate it (`upsert_agent_identity` with `active: false`).
+- [ ] **[Operator]** Report the undefined-output 502 to Executor (docs/ISSUES.md).

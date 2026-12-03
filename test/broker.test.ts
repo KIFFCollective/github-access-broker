@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { Sql } from "apps";
 import { listAudit } from "../app/services/audit.js";
+import { containsUndefined } from "../app/services/json.js";
 import {
+  getAgentIdentity,
   healthCheck,
+  listAgentIdentities,
   mintInstallationToken,
   prepareGitSession,
   upsertAgentIdentity,
@@ -314,5 +317,36 @@ describe("health_check", () => {
     const result = await healthCheck(creds, runtime, sql);
     expect(result.ok).toBe(false);
     expect(result.problems.join("\n")).toMatch(/github_auth_failed/);
+  });
+});
+
+describe("tool outputs are JSON-safe", () => {
+  // Executor's host fails a tool call with an opaque 502 when its output holds `undefined`.
+  it("never contains undefined values", async () => {
+    const sql = createTestSql();
+    const { runtime } = fakeGitHub();
+    const upserted = await seed(sql, runtime);
+    const outputs: unknown[] = [
+      upserted,
+      getAgentIdentity(sql, "frontend-agent"),
+      listAgentIdentities(sql),
+      await prepareGitSession(creds, runtime, sql, session()),
+      await mintInstallationToken(creds, runtime, sql, {
+        agent: undefined,
+        repositories: ["acme/web"],
+        permissions: undefined,
+        installationId: 42,
+        callerNote: undefined,
+      }),
+      await healthCheck(creds, runtime, sql),
+      await healthCheck(
+        creds,
+        fakeGitHub({ override: { "GET /app": () => json({ message: "bad" }, 401) } }).runtime,
+        sql,
+      ),
+    ];
+    for (const output of outputs) {
+      expect(containsUndefined(output)).toBe(false);
+    }
   });
 });

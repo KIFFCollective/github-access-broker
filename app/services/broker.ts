@@ -8,6 +8,7 @@
 import type { JsonObject, Sql, SqlReader } from "apps";
 import { finishAuditFailure, finishAuditSuccess, startAudit } from "./audit.js";
 import { BrokerError, errorCodeOf, errorMessageOf } from "./errors.js";
+import { jsonSafe } from "./json.js";
 import {
   type AppCredentials,
   type InstallationInfo,
@@ -184,7 +185,7 @@ export async function prepareGitSession(
   const identity = minted.identity as AgentIdentity;
   const bot = await botIdentityFor(creds, rt, sql, identity);
   const commit = commitIdentity(identity, bot, request.asBotIdentity);
-  return {
+  return jsonSafe({
     token: minted.token,
     expires_at: minted.expiresAt,
     permissions: minted.permissions,
@@ -211,7 +212,7 @@ export async function prepareGitSession(
       source: commit.source,
       warnings: minted.warnings,
     }),
-  };
+  });
 }
 
 /** mint_installation_token: the bare token, with identity metadata when an agent is named. */
@@ -222,7 +223,7 @@ export async function mintInstallationToken(
   request: Omit<MintRequest, "tool">,
 ) {
   const minted = await mintToken(creds, rt, sql, { ...request, tool: "mint_installation_token" });
-  return {
+  return jsonSafe({
     token: minted.token,
     expires_at: minted.expiresAt,
     permissions: minted.permissions,
@@ -231,7 +232,7 @@ export async function mintInstallationToken(
     installation: installationOutput(minted.installation),
     identity: minted.identity ? identityOutput(minted.identity) : undefined,
     warnings: minted.warnings,
-  };
+  });
 }
 
 export interface UpsertRequest {
@@ -338,7 +339,7 @@ export async function upsertAgentIdentity(
       "Custom author/committer values are used only when a caller passes as_bot_identity: false, and GitHub treats them as unverified labels.",
     );
   }
-  return { identity: identityOutput(saved), created: existing === undefined, warnings };
+  return jsonSafe({ identity: identityOutput(saved), created: existing === undefined, warnings });
 }
 
 export function getAgentIdentity(sql: SqlReader, name: string) {
@@ -347,11 +348,11 @@ export function getAgentIdentity(sql: SqlReader, name: string) {
   if (!identity) {
     throw new BrokerError("unknown_agent", `No agent identity named "${name}".`);
   }
-  return identityOutput(identity);
+  return jsonSafe(identityOutput(identity));
 }
 
 export function listAgentIdentities(sql: SqlReader) {
-  return { identities: listIdentities(sql).map(identityOutput) };
+  return jsonSafe({ identities: listIdentities(sql).map(identityOutput) });
 }
 
 /**
@@ -426,7 +427,7 @@ export async function healthCheck(creds: AppCredentials, rt: Runtime, sql: SqlRe
     return { name: identity.name, active: identity.active, issues };
   });
 
-  return {
+  return jsonSafe({
     ok: problems.length === 0,
     app: app
       ? {
@@ -441,7 +442,7 @@ export async function healthCheck(creds: AppCredentials, rt: Runtime, sql: SqlRe
     mint_checks: mintChecks,
     identities: identityChecks,
     problems,
-  };
+  });
 }
 
 /** The bot's login and numeric ID, from the identity's cache or GitHub (then cached). */

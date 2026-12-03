@@ -1,3 +1,3 @@
 # Upstream issues
 
-None open. (The `executor login` `HostUnreachable` on `/mcp/whoami` seen with CLI beta.79 against host beta.41 went away after the host upgrade to beta.79.)
+- **Executor: `undefined` in tool output gives an opaque 502.** On Executor `2.0.0-beta.79` with `apps@0.0.1-beta.148`, a tool whose result contains a key set to `undefined` (for a field declared `.optional()` in the output schema) fails with `ToolCallFailed (HTTP 502): Tool execution failed. No further failure detail is available.` A mutation's writes still commit, so the caller sees a failure for a change that happened. The framework's own `schema.parse` accepts the same value. Example reference: `call_58s4ktqb0tnhz3`. Worked around with `app/services/json.ts`. Not reported yet.

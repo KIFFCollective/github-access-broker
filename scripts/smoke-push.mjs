@@ -35,7 +35,10 @@ const input = {
 const code = `return await tools[${JSON.stringify(config.slug)}].prepare_git_session(${JSON.stringify(input)})`;
 
 console.log(`Calling prepare_git_session for ${values.agent} on ${values.repo} ...`);
-const raw = execFileSync("executor", ["execute", "--host", config.host, "--code", code], {
+// The program goes in on stdin: on Windows the CLI is a .cmd shim that needs a shell, and a
+// shell would split a --code argument.
+const raw = execFileSync("executor", ["execute", "--host", config.host, "--file", "-"], {
+  input: code,
   encoding: "utf8",
   shell: process.platform === "win32",
 });
