@@ -6,4 +6,4 @@
   caller is told the outcome is unknown. Reproduced on a local Executor `2.0.0-beta.79` with
   `apps@0.0.1-beta.148`. Worked around with `app/services/json.ts`. Draft report:
   [upstream/executor-undefined-output-502.md](upstream/executor-undefined-output-502.md).
-  Related upstream: #2616, #2516, #2276. Not filed yet.
+  Filed as https://github.com/UsefulSoftwareCo/executor/issues/2625. Related upstream: #2616, #2516, #2276.
