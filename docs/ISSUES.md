@@ -1,3 +1,9 @@
 # Upstream issues
 
-- **Executor: `undefined` in tool output gives an opaque 502.** On Executor `2.0.0-beta.79` with `apps@0.0.1-beta.148`, a tool whose result contains a key set to `undefined` (for a field declared `.optional()` in the output schema) fails with `ToolCallFailed (HTTP 502): Tool execution failed. No further failure detail is available.` A mutation's writes still commit, so the caller sees a failure for a change that happened. The framework's own `schema.parse` accepts the same value. Example reference: `call_58s4ktqb0tnhz3`. Worked around with `app/services/json.ts`. Not reported yet.
+- **Executor: `undefined` in a tool result gives an opaque 502.** Any `undefined` in a tool's
+  result, at any depth and with or without an output schema, fails the call with
+  `ToolCallFailed` (HTTP 502) and no detail. For a mutation the write still commits, but the
+  caller is told the outcome is unknown. Reproduced on a local Executor `2.0.0-beta.79` with
+  `apps@0.0.1-beta.148`. Worked around with `app/services/json.ts`. Draft report:
+  [upstream/executor-undefined-output-502.md](upstream/executor-undefined-output-502.md).
+  Related upstream: #2616, #2516, #2276. Not filed yet.

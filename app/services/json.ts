@@ -1,10 +1,11 @@
 /**
  * Make a tool result JSON-safe before it leaves the app.
  *
- * Executor's host rejects tool output that contains `undefined` values with an opaque
- * "ToolCallFailed (HTTP 502)", even where the output schema marks the field optional (seen on
- * Executor 2.0.0-beta.79, apps 0.0.1-beta.148). Optional fields must be absent, not undefined,
- * so every public broker result passes through here.
+ * Executor fails a tool call with an opaque "ToolCallFailed (HTTP 502)" when the result contains
+ * `undefined` at any depth, with or without an output schema, and reports a mutation's committed
+ * write as an unknown outcome (seen on Executor 2.0.0-beta.79, apps 0.0.1-beta.148; see
+ * docs/upstream/executor-undefined-output-502.md). Optional fields must be absent, not
+ * undefined, so every public broker result passes through here.
  */
 export function jsonSafe<T>(value: T): T {
   return strip(value) as T;
