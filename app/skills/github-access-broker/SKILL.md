@@ -1,0 +1,113 @@
+---
+name: github-access-broker
+description: "Get short-lived GitHub credentials and a commit identity for pushing to company GitHub repositories. Use before any git clone, fetch, commit, push or gh command against GitHub, on any fresh VM, container or worktree, and again when git reports 'Authentication failed'."
+---
+
+# GitHub Access Broker
+
+This app gives you a short-lived GitHub App installation token and the commit identity to use
+with it. The App's private key stays in Executor; you only ever hold the token. It works for
+GitHub only.
+
+## The short version
+
+1. `prepare_git_session` once. Keep the `session_id` it returns.
+2. Export every `git_env` entry. Use `https://github.com/<owner>/<repo>.git` remotes.
+3. Work with normal git and `gh`.
+4. When git says `Authentication failed` (the token expired, at most one hour), call
+   `refresh_git_session` with your `session_id`, export the new `git_env`, and retry.
+5. When GitHub refuses with `403` while the token is valid, you lack access. Commit locally,
+   report what was refused, and wait. Do not look for another way in.
+
+## Start a session
+
+```js
+const s = await tools["github-access-broker"].prepare_git_session({
+  agent: "frontend-agent", // your configured agent name
+  repositories: ["acme/web"], // optional; narrow the token to what you need
+  // permissions: { contents: "write", pull_requests: "write" },  // optional
+});
+// keep s.session_id for later
+```
+
+If you do not know your agent name, call `list_agent_identities` or ask the person who set you
+up. Defaults when `permissions` is omitted: `contents: write`, `pull_requests: write`,
+`metadata: read`. Requests outside your agent's `allowed_repositories` are refused with
+`repository_not_allowed`.
+
+## Apply the session
+
+1. Export every entry in `git_env` into the shell you run git in. In sh/bash:
+   `export NAME='value'` for each entry. Do not write them to a file, `.bashrc` or `.git/config`.
+2. Use HTTPS remotes: `git clone https://github.com/acme/web.git`. The `GIT_CONFIG_*` entries in
+   `git_env` install a credential helper for this environment only. It answers git with
+   `x-access-token` and the token from `$GH_TOKEN`, so nothing is written to disk. Convert SSH
+   remotes with `git remote set-url origin https://github.com/<owner>/<repo>.git`.
+3. Commit and push normally. `GIT_AUTHOR_*` and `GIT_COMMITTER_*` set the commit identity.
+   `gh` reads `GH_TOKEN` automatically.
+4. If you can only export the identity and token variables, use `credential_helper_snippet`
+   for the push instead.
+
+Requirements: git 2.31 or later for `GIT_CONFIG_*`. If `GIT_CONFIG_COUNT` is already set in
+your environment, merge the entries rather than overwriting it.
+
+## Keep working after expiry
+
+Tokens last at most one hour (`expires_at`) and cannot be extended. Do not call
+`prepare_git_session` again for the same work; refresh instead:
+
+```js
+const s2 = await tools["github-access-broker"].refresh_git_session({ session_id: s.session_id });
+// export s2.git_env again, then retry the git command that failed
+```
+
+Refreshing reuses the session's agent, repositories and permissions, and re-checks your agent's
+current settings. Refresh when:
+
+- git reports `Authentication failed` or `401`, or `gh` says the token is invalid;
+- `expires_at` is less than a few minutes away and you are about to push;
+- an operator tells you your access was changed.
+
+A session can be refreshed for 7 days. After `session_expired` or `unknown_session`, start a
+new one with `prepare_git_session`. If you need a different repository or permission, start a
+new session with the new scope rather than refreshing.
+
+## When you are blocked
+
+| What you see                                                       | Meaning                                 | Do this                                                             |
+| ------------------------------------------------------------------ | --------------------------------------- | ------------------------------------------------------------------- |
+| git `Authentication failed`, HTTP `401`                            | Token expired                           | `refresh_git_session`, export, retry                                |
+| HTTP `403`, `Permission denied`, `Resource not accessible`         | Token valid, access missing             | Commit locally, report exactly what was refused, wait, then refresh |
+| `[repository_not_allowed]`                                         | Repo is outside your allowed list       | Report it; an operator must add the repo                            |
+| `[insufficient_permissions]`                                       | The App was not granted that permission | Report it; an operator must change the App's permissions            |
+| `[inactive_agent]`, `[unknown_agent]`                              | Your agent was paused or removed        | Stop and report                                                     |
+| `[installation_suspended]`, `[github_auth_failed]`, `[clock_skew]` | Broker or App problem                   | Report it with the full message                                     |
+
+When you report, include the repository, the command or API call, and the error text, so an
+operator can fix access in one go. Never try to work around a refusal (for example with a
+personal token, a different remote or another tool's credentials).
+
+## Attribution: what you get and what you do not
+
+When `as_bot_identity` is true (the default), your author and committer are the GitHub App's
+bot identity, so GitHub attributes your commits to the App's `[bot]` account.
+
+- Every logical agent that shares this App shares that bot face. Your agent name is not a
+  separate GitHub user.
+- Commits made with `git commit` and pushed over HTTPS are not signed. GitHub will not mark them
+  Verified. This app does not provide SSH or GPG signing and does not enforce `allowed_signers`.
+- If you pass `as_bot_identity: false` and your agent has custom author values, those values are
+  unverified text labels only. Do not describe them as verified or as a GitHub user.
+
+To show which logical agent made a change, add the `identity.suggested_trailer` line to your
+commit message (for example `Agent: frontend-agent`) and put the agent name in branch names or
+PR titles. This trailer is a convention only. GitHub does not check it and it gives no
+cryptographic proof.
+
+## Limits
+
+- Organization installations only. Personal-account repositories are unsupported.
+- Work in branches of the org's repositories. Forking a repository outside the App's
+  installations, or opening a pull request to one, does not work with this token.
+- The token is meant for you to use. Keep it out of logs, commit messages and files.
+- This app does not clone, commit or open pull requests; use git, `gh` or a GitHub tool for that.

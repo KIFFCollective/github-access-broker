@@ -1,6 +1,7 @@
 {
-  "name": "git-identity-broker",
+  "name": "github-access-broker",
   "private": true,
+  "description": "Short-lived GitHub App tokens and commit identity for AI agents.",
   "type": "module",
   "dependencies": {
     "apps": "0.0.1-beta.148"

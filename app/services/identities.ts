@@ -133,6 +133,11 @@ export function saveIdentity(sql: Sql, identity: AgentIdentity): AgentIdentity {
   return saved;
 }
 
+/** Delete an identity row. Callers remove its sessions first. */
+export function deleteIdentity(sql: Sql, name: string): void {
+  sql.exec("DELETE FROM agent_identities WHERE name = ?", name);
+}
+
 /** Cache the bot login and user ID on an identity, learned during a session. */
 export function updateBotIdentity(
   sql: Sql,

@@ -1,6 +1,6 @@
 # Working agreement for coding agents
 
-Project: Agent Passport, a Git Agent Identity Broker built as an Executor app. Read
+Project: GitHub Access Broker (repo folder `agent-passport`), built as an Executor app. Read
 `docs/SPEC.md` first, then `docs/roadmap/v1.md`. Check `docs/TODO.md` for open items flagged
 **[Agent]** or **[Operator]**.
 

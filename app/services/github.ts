@@ -65,7 +65,7 @@ export interface TokenRequest {
 const BASE_HEADERS = {
   accept: "application/vnd.github+json",
   "x-github-api-version": GITHUB_API_VERSION,
-  "user-agent": "git-identity-broker",
+  "user-agent": "github-access-broker",
 };
 
 export async function getApp(creds: AppCredentials, rt: Runtime): Promise<GitHubAppInfo> {

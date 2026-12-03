@@ -10,6 +10,12 @@ import { finishAuditFailure, finishAuditSuccess, startAudit } from "./audit.js";
 import { BrokerError, errorCodeOf, errorMessageOf } from "./errors.js";
 import { jsonSafe } from "./json.js";
 import {
+  createSession,
+  deleteSessionsForAgent,
+  recordRefresh,
+  requireRefreshableSession,
+} from "./sessions.js";
+import {
   type AppCredentials,
   type InstallationInfo,
   type Runtime,
@@ -23,6 +29,7 @@ import {
 import {
   type AgentIdentity,
   assertAgentName,
+  deleteIdentity,
   findIdentity,
   listIdentities,
   requireActiveIdentity,
@@ -173,7 +180,10 @@ export interface SessionRequest extends Omit<MintRequest, "tool" | "agent"> {
   readonly asBotIdentity: boolean;
 }
 
-/** prepare_git_session: mint a token and package everything an agent needs to commit and push. */
+/**
+ * prepare_git_session: mint a token, record a session for later refreshes, and package
+ * everything an agent needs to commit and push.
+ */
 export async function prepareGitSession(
   creds: AppCredentials,
   rt: Runtime,
@@ -181,11 +191,59 @@ export async function prepareGitSession(
   request: SessionRequest,
 ) {
   const minted = await mintToken(creds, rt, sql, { ...request, tool: "prepare_git_session" });
+  const sessionId = createSession(
+    sql,
+    {
+      agentName: request.agent,
+      repositories: request.repositories ? [...request.repositories] : undefined,
+      permissions: request.permissions ? { ...request.permissions } : undefined,
+      installationId: request.installationId,
+      asBotIdentity: request.asBotIdentity,
+    },
+    rt.now(),
+  );
+  return sessionPackage(creds, rt, sql, minted, sessionId, request.asBotIdentity);
+}
+
+/**
+ * refresh_git_session: mint a fresh token for an existing session's scope. GitHub caps every
+ * installation token at one hour and cannot extend one, so a refresh is a new token. The identity,
+ * its allowed repositories and the installation are checked again, so a refresh fails closed if
+ * an operator deactivated the agent or narrowed its access since the session started.
+ */
+export async function refreshGitSession(
+  creds: AppCredentials,
+  rt: Runtime,
+  sql: Sql,
+  request: { readonly sessionId: string; readonly callerNote: string | undefined },
+) {
+  const session = requireRefreshableSession(sql, request.sessionId, rt.now());
+  const minted = await mintToken(creds, rt, sql, {
+    tool: "refresh_git_session",
+    agent: session.agentName,
+    repositories: session.repositories,
+    permissions: session.permissions,
+    installationId: session.installationId,
+    callerNote: request.callerNote ?? `refresh of ${session.id}`,
+  });
+  recordRefresh(sql, session.id, rt.now());
+  return sessionPackage(creds, rt, sql, minted, session.id, session.asBotIdentity);
+}
+
+async function sessionPackage(
+  creds: AppCredentials,
+  rt: Runtime,
+  sql: Sql,
+  minted: MintResult,
+  sessionId: string,
+  asBotIdentity: boolean,
+) {
   // mintToken always resolves the identity when an agent is given.
   const identity = minted.identity as AgentIdentity;
   const bot = await botIdentityFor(creds, rt, sql, identity);
-  const commit = commitIdentity(identity, bot, request.asBotIdentity);
+  const commit = commitIdentity(identity, bot, asBotIdentity);
   return jsonSafe({
+    session_id: sessionId,
     token: minted.token,
     expires_at: minted.expiresAt,
     permissions: minted.permissions,
@@ -349,6 +407,21 @@ export function getAgentIdentity(sql: SqlReader, name: string) {
     throw new BrokerError("unknown_agent", `No agent identity named "${name}".`);
   }
   return jsonSafe(identityOutput(identity));
+}
+
+/**
+ * Delete an identity and its git sessions. Audit rows stay: they record what happened. A token
+ * already issued to the agent keeps working until it expires (at most one hour); GitHub offers
+ * no way to revoke a token without holding it.
+ */
+export function deleteAgentIdentity(sql: Sql, name: string) {
+  assertAgentName(name);
+  if (!findIdentity(sql, name)) {
+    throw new BrokerError("unknown_agent", `No agent identity named "${name}".`);
+  }
+  const sessions = deleteSessionsForAgent(sql, name);
+  deleteIdentity(sql, name);
+  return jsonSafe({ deleted: name, sessions_deleted: sessions });
 }
 
 export function listAgentIdentities(sql: SqlReader) {

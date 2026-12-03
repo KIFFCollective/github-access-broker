@@ -20,6 +20,8 @@ export type BrokerErrorCode =
   | "clock_skew"
   | "insufficient_permissions"
   | "bot_identity_unavailable"
+  | "unknown_session"
+  | "session_expired"
   | "github_error";
 
 export class BrokerError extends Error {

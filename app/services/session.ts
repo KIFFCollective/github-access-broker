@@ -137,8 +137,9 @@ export function usageNotes(options: {
   const notes = [
     "Export git_env (or equivalent) before git commit/push.",
     "Prefer HTTPS remotes with x-access-token: use https://github.com/<owner>/<repo>.git; the credential helper in git_env supplies x-access-token and $GH_TOKEN.",
-    "Do not persist the token to disk; request a new session after expiry.",
-    `The token expires at ${options.expiresAt}. Call prepare_git_session again before then for long tasks.`,
+    "Do not persist the token to disk; call refresh_git_session with session_id after expiry.",
+    `The token expires at ${options.expiresAt}. To keep working after that, call refresh_git_session with this session_id and export the new git_env. Git saying "Authentication failed" usually means the token expired.`,
+    'If GitHub refuses an action with 403 or "permission denied" while the token is still valid, the agent lacks access: commit your work locally, report exactly what was refused, and wait. Once an operator fixes access, refresh_git_session (or prepare_git_session for a different scope) picks it up.',
     "Commits pushed with git are not signed, so GitHub does not mark them Verified.",
     "The GIT_CONFIG_* entries need git 2.31 or later. If your environment already sets GIT_CONFIG_COUNT, merge the entries instead of overwriting.",
   ];

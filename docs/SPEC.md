@@ -1,4 +1,4 @@
-# Git Agent Identity Broker (Executor App)
+# GitHub Access Broker (Executor App)
 
 Version 2.0. Platform: Executor (Cloud, Self-host, Local). Primary consumers: AI coding agents
 via MCP.
@@ -104,6 +104,13 @@ inactive agent, missing installation, scope violation or GitHub error. Never log
 `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` entries that install an env-only
 credential helper. Exporting `git_env` alone is enough to push over HTTPS.
 
+### 7.1a `refresh_git_session`
+
+Tokens last at most one hour and GitHub cannot extend them. `prepare_git_session` returns a
+`session_id`; `refresh_git_session({ session_id })` mints a fresh token for the session's stored
+agent, repositories, permissions and identity choice, re-checking the agent, and returns the same
+package. Sessions store scope only, never tokens, and can be refreshed for 7 days.
+
 ### 7.2 `mint_installation_token`
 
 The same primitive without the session package. `agent` is optional; when given, its scope rules
@@ -112,7 +119,8 @@ apply and its identity metadata is returned.
 ### 7.3 Identity tools
 
 `get_agent_identity`, `list_agent_identities`, `upsert_agent_identity` (admin; approval on every
-call), `health_check` (proves minting with a throwaway, immediately revoked `metadata: read`
+call), `delete_agent_identity` (admin; approval on every call; removes the identity and its
+sessions, keeps audit rows), `health_check` (proves minting with a throwaway, immediately revoked `metadata: read`
 token; returns no token). Addition: `list_mint_audit` (admin read of the audit log).
 
 ### 7.4 Trailer convention (non-enforced)
@@ -126,10 +134,12 @@ cryptographic binding must not pretend trailers provide it.
 | Tool                      | Kind     | Approval                            | Annotations               |
 | ------------------------- | -------- | ----------------------------------- | ------------------------- |
 | `prepare_git_session`     | mutation | `MINT_APPROVAL` (default `never()`) | not read-only, open world |
+| `refresh_git_session`     | mutation | `MINT_APPROVAL`                     | not read-only, open world |
 | `mint_installation_token` | mutation | `MINT_APPROVAL`                     | not read-only, open world |
 | `get_agent_identity`      | query    | none                                | read-only                 |
 | `list_agent_identities`   | query    | none                                | read-only                 |
 | `upsert_agent_identity`   | mutation | `always()`                          | idempotent, open world    |
+| `delete_agent_identity`   | mutation | `always()`                          | destructive               |
 | `health_check`            | query    | none                                | read-only, open world     |
 | `list_mint_audit`         | query    | none                                | read-only                 |
 
@@ -173,7 +183,7 @@ TypeScript app via `defineApp`, framework pinned to the host's `executor apps fr
 version. App-scoped provider account with `plain` App ID, `raw` private key and optional `plain`
 default installation ID. JWT (RS256) built with WebCrypto inside the app; GitHub's PKCS#1 key is
 wrapped into PKCS#8 by hand because app code runs in a Worker. GitHub API version header
-`2022-11-28`. SKILL.md ships in `app/skills/git-identity-broker/`.
+`2022-11-28`. SKILL.md ships in `app/skills/github-access-broker/`.
 
 ## 14. Example agent flow
 

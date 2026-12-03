@@ -71,7 +71,7 @@ git("clone", "--depth", "1", `https://github.com/${values.repo}.git`, ".");
 git("checkout", "-b", branch);
 writeFileSync(join(work, "agent-passport-smoke.txt"), `Smoke test ${new Date().toISOString()}\n`);
 git("add", "agent-passport-smoke.txt");
-git("commit", "-m", "Agent passport smoke test", "-m", session.identity.suggested_trailer);
+git("commit", "-m", "GitHub Access Broker smoke test", "-m", session.identity.suggested_trailer);
 const sha = git("rev-parse", "HEAD");
 git("push", "origin", branch);
 console.log(`Pushed ${sha} to ${values.repo}@${branch}`);

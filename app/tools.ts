@@ -21,20 +21,23 @@ import {
   type QueryContext,
 } from "apps";
 import { always, never } from "apps/operations/approval";
+import { icons } from "./icons.js";
 import { githubApp, toAppCredentials } from "./provider.js";
 import {
+  deleteAgentIdentity,
   getAgentIdentity,
   healthCheck,
   listAgentIdentities,
   mintInstallationToken,
   prepareGitSession,
+  refreshGitSession,
   upsertAgentIdentity,
 } from "./services/broker.js";
 import { listAudit } from "./services/audit.js";
 import { BrokerError } from "./services/errors.js";
 import type { Runtime } from "./services/github.js";
 
-export const requirements = { app: { accounts: { githubApp } } };
+export const requirements = { app: { accounts: { githubApp } }, icons };
 
 type Query = QueryContext<typeof requirements>;
 type Mutation = MutationContext<typeof requirements>;
@@ -96,6 +99,32 @@ const mintInputFields = {
   caller_note: string().optional(),
 };
 
+const sessionOutputSchema = object({
+  session_id: string(),
+  token: string(),
+  expires_at: string(),
+  permissions: permissionsSchema,
+  repositories: array(string()),
+  repository_selection: string(),
+  installation: installationSchema,
+  identity: object({
+    agent: string(),
+    display_name: string(),
+    tier: string(),
+    author_name: string(),
+    author_email: string(),
+    committer_name: string(),
+    committer_email: string(),
+    bot_login: string(),
+    identity_source: string(),
+    suggested_trailer: string(),
+    attribution_note: string(),
+  }),
+  git_env: record(string()),
+  credential_helper_snippet: string(),
+  usage_notes: array(string()),
+});
+
 // Tools ----------------------------------------------------------------------------------------
 
 export const prepare_git_session = mutation(
@@ -104,7 +133,7 @@ export const prepare_git_session = mutation(
     description: [
       "Main entrypoint. Mint a short-lived (at most 1 hour) GitHub App installation token for a logical agent and return everything needed to commit and push over HTTPS: token, expiry, commit identity, a git_env block to export, and usage notes.",
       'Inputs: agent (required, a configured agent name); repositories (optional, \'owner/name\' list; narrows the token and must be within the agent\'s allowed_repositories); permissions (optional, e.g. {"contents":"write"}; default contents:write, pull_requests:write, metadata:read); installation_id (optional override); as_bot_identity (default true: author/committer are the App bot); caller_note (optional free text recorded in the audit log).',
-      "Export every git_env entry, then use normal git and gh commands against https://github.com/<owner>/<repo>.git. Never write the token to disk; call again after expires_at.",
+      "Export every git_env entry, then use normal git and gh commands against https://github.com/<owner>/<repo>.git. Never write the token to disk. Keep session_id: when the token expires (git reports 'Authentication failed') or an operator fixes access, call refresh_git_session with it for a fresh token and git_env.",
       "Attribution: commits are attributed to the GitHub App's [bot] account. The agent name is not a separate GitHub user, and git-pushed commits are not Verified.",
     ].join(" "),
     annotations: {
@@ -119,30 +148,7 @@ export const prepare_git_session = mutation(
       ...mintInputFields,
       as_bot_identity: boolean().default(true),
     }),
-    output: object({
-      token: string(),
-      expires_at: string(),
-      permissions: permissionsSchema,
-      repositories: array(string()),
-      repository_selection: string(),
-      installation: installationSchema,
-      identity: object({
-        agent: string(),
-        display_name: string(),
-        tier: string(),
-        author_name: string(),
-        author_email: string(),
-        committer_name: string(),
-        committer_email: string(),
-        bot_login: string(),
-        identity_source: string(),
-        suggested_trailer: string(),
-        attribution_note: string(),
-      }),
-      git_env: record(string()),
-      credential_helper_snippet: string(),
-      usage_notes: array(string()),
-    }),
+    output: sessionOutputSchema,
   },
   async (ctx: Mutation, input) =>
     prepareGitSession(credentials(ctx), runtime(ctx), ctx.sql, {
@@ -152,6 +158,34 @@ export const prepare_git_session = mutation(
       installationId: input.installation_id,
       callerNote: input.caller_note,
       asBotIdentity: input.as_bot_identity,
+    }),
+);
+
+export const refresh_git_session = mutation(
+  {
+    title: "Refresh a git session",
+    description: [
+      "Get a fresh token for an existing git session when the previous one expired (tokens last at most 1 hour and cannot be extended) or after an operator changed the agent's access.",
+      "Pass the session_id returned by prepare_git_session. The same agent, repositories, permissions and identity choice are used again, and the agent's current settings are re-checked. Returns the same package as prepare_git_session; export the new git_env and carry on.",
+      "Sessions can be refreshed for 7 days after prepare_git_session; after that, call prepare_git_session again.",
+    ].join(" "),
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+    approval: MINT_APPROVAL,
+    input: object({
+      session_id: string({ minLength: 1 }),
+      caller_note: string().optional(),
+    }),
+    output: sessionOutputSchema,
+  },
+  async (ctx: Mutation, input) =>
+    refreshGitSession(credentials(ctx), runtime(ctx), ctx.sql, {
+      sessionId: input.session_id,
+      callerNote: input.caller_note,
     }),
 );
 
@@ -261,6 +295,24 @@ export const upsert_agent_identity = mutation(
       metadata: input.metadata,
       active: input.active,
     }),
+);
+
+export const delete_agent_identity = mutation(
+  {
+    title: "Delete an agent identity",
+    description:
+      "Admin: permanently delete a logical agent identity and its git sessions. Requires approval on every call. Tokens already minted keep working until they expire (at most 1 hour). Audit rows are kept. To pause an agent instead, set active: false with upsert_agent_identity.",
+    annotations: {
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: false,
+    },
+    approval: always(),
+    input: object({ agent: string({ minLength: 1 }) }),
+    output: object({ deleted: string(), sessions_deleted: number() }),
+  },
+  async (ctx: Mutation, input) => deleteAgentIdentity(ctx.sql, input.agent),
 );
 
 export const health_check = query(

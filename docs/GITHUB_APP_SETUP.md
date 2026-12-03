@@ -4,7 +4,7 @@ This guide creates a GitHub App on an organization, installs it on a sandbox rep
 it to the broker in Executor, and creates the first agent identity. It takes about 15 minutes.
 
 You need: owner rights on a GitHub organization (a free organization works), and edit rights on
-the **Git Identity Broker** app in Executor.
+the **GitHub Access Broker** app in Executor.
 
 ## 1. Pick an organization and a sandbox repository
 
@@ -49,7 +49,7 @@ manager. Never commit it (the repository's `.gitignore` already ignores `*.pem`)
 
 ## 5. Link the App to the broker in Executor
 
-1. Open <https://executor.troupe.nexus>, go to **Apps** > **Git Identity Broker** >
+1. Open <https://executor.troupe.nexus>, go to **Apps** > **GitHub Access Broker** >
    **Accounts**.
 2. Connect a new account for the **githubApp** requirement and fill in:
    - **appId**: the App ID (or Client ID) from step 3.
@@ -69,7 +69,7 @@ read it to sign the App JWT. It never returns it from a tool.
 Run this from an Executor MCP client or the CLI. It asks for approval on every call.
 
 ```js
-await tools["git-identity-broker"].upsert_agent_identity({
+await tools["github-access-broker"].upsert_agent_identity({
   name: "frontend-agent",
   display_name: "Frontend agent",
   allowed_repositories: ["<org>/agent-passport-sandbox"],
@@ -80,7 +80,7 @@ With the CLI:
 
 ```sh
 executor login --host https://executor.troupe.nexus
-executor call 'tools["git-identity-broker"].upsert_agent_identity' \
+executor call 'tools["github-access-broker"].upsert_agent_identity' \
   --input '{"name":"frontend-agent","allowed_repositories":["<org>/agent-passport-sandbox"]}'
 # then approve the printed request in the browser, or:
 executor resume <requestId> --action accept
@@ -102,6 +102,32 @@ will use.
    It pushes a commit to a temporary branch, prints how GitHub attributed it (expect author and
    committer `<slug>[bot]`, `verified: false`), and deletes the branch.
 
+## 8. Give agents a scoped connection
+
+Admin tools (`upsert_agent_identity`, `delete_agent_identity`) declare approval on every call.
+An Executor connection in **Automatic** approval mode skips those prompts, so an agent holding
+such a connection could edit identities, including its own `allowed_repositories`. Keep the two
+roles apart:
+
+1. **Agent connection.** In Executor, open **Connections** > **New connection**, choose
+   **Specific tools**, and pick only:
+   `prepare_git_session`, `refresh_git_session`, `mint_installation_token`,
+   `get_agent_identity`, `list_agent_identities`. Automatic approval is fine here: these tools
+   cannot change what an agent is allowed to do.
+2. **Admin connection.** Keep the admin tools, `health_check` and `list_mint_audit` on your own
+   connection with browser approval (not Automatic), so every identity change is a human
+   decision.
+
+Give each agent runtime only the agent connection. If a machine needs both, use two separate
+connections rather than one with Automatic approval.
+
+## Remove an agent
+
+To pause an agent, set `active: false` with `upsert_agent_identity`; it can be re-enabled
+later. To remove it for good, call `delete_agent_identity` (asks for approval). This deletes
+the identity and its git sessions; the audit log is kept. Tokens already minted keep working
+until they expire, at most one hour.
+
 ## Troubleshooting
 
 | Error code                  | Usual cause                                                     |
@@ -113,6 +139,8 @@ will use.
 | `repository_owner_mismatch` | Repository belongs to a different account than the installation |
 | `repository_not_allowed`    | Repository is not in the agent's `allowed_repositories`         |
 | `account_mismatch`          | The linked App account changed; save the identity again         |
+| `session_expired`           | Session older than 7 days; call `prepare_git_session` again     |
+| `unknown_session`           | Wrong `session_id`, or the agent was deleted                    |
 
 If the organization has rulesets or branch protection on `main`, push to a branch and open a
 pull request, or add the App to the bypass list.

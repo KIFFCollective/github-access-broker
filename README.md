@@ -1,4 +1,4 @@
-# Agent Passport: Git Agent Identity Broker
+# GitHub Access Broker
 
 An [Executor](https://executor.sh/) app that gives an AI agent on a fresh VM, container or
 worktree one simple way to get:
@@ -19,15 +19,25 @@ The full contract is in [docs/SPEC.md](docs/SPEC.md). Setting up the GitHub App 
 | Tool                      | Kind     | Approval            | Purpose                                                  |
 | ------------------------- | -------- | ------------------- | -------------------------------------------------------- |
 | `prepare_git_session`     | mutation | none (configurable) | Main entrypoint: token, identity, `git_env`, usage notes |
+| `refresh_git_session`     | mutation | none (configurable) | New token for an existing session after expiry           |
 | `mint_installation_token` | mutation | none (configurable) | Bare token, optional agent metadata                      |
 | `get_agent_identity`      | query    | none                | Read one identity                                        |
 | `list_agent_identities`   | query    | none                | List identities                                          |
 | `upsert_agent_identity`   | mutation | always              | Create or update an identity (admin)                     |
+| `delete_agent_identity`   | mutation | always              | Delete an identity and its sessions (admin)              |
 | `health_check`            | query    | none                | Prove the App can authenticate and mint                  |
 | `list_mint_audit`         | query    | none                | Read the mint audit log (admin)                          |
 
 Every mint attempt is audited (agent, requested and granted scope, outcome, expiry, caller
 note). Token values are never stored.
+
+GitHub caps installation tokens at one hour and cannot extend them. `prepare_git_session` also
+returns a `session_id`; `refresh_git_session` takes it and mints a fresh token for the same
+scope, re-checking the agent each time. Sessions hold scope only, never tokens, and can be
+refreshed for 7 days.
+
+It works only with GitHub (the name is deliberate), and it is a GitHub **App** broker: every
+agent acts as the App's bot.
 
 ## Attribution and limitations
 
@@ -72,6 +82,7 @@ Layout:
 ```
 app/                 the deployable Executor app (uploaded as-is; node_modules is skipped)
   index.ts           defineApp: requirements and router
+  icons.ts           the app icon (light and dark SVG)
   provider.ts        the GitHub App account (App ID, raw private key, default installation)
   tools.ts           thin tool wrappers with schemas, annotations and approvals
   services/          all business logic: JWT, GitHub API, scoping, identities, audit, session

@@ -1,6 +1,10 @@
 # TODO
 
-- [ ] **[Operator]** Decide whether agents' Executor connections may use Automatic approval mode. It bypasses the upsert approval, and the CLI connection on this machine is in automatic mode.
-- [ ] **[Operator]** The App is installed on **all** KIFFCollective repositories. Consider limiting the installation to the repositories agents need; `allowed_repositories` is the broker-side limit.
-- [ ] **[Operator]** `frontend-agent` is a smoke-test identity limited to KIFFCollective/testbed. Keep, rename or deactivate it (`upsert_agent_identity` with `active: false`).
+- [ ] **[Operator]** Rename the app in Executor (**Settings** > **Rename**) to `GitHub Access Broker`, so its slug becomes `github-access-broker`. The code, skill, docs and `executor.json` already use the new slug; until the rename, call it as `tools["git-identity-broker"]`.
+- [ ] **[Operator]** Give agents a scoped connection (docs/GITHUB_APP_SETUP.md section 8). The CLI connection on this machine is in Automatic mode, which bypasses the admin tools' approval.
+
 - [ ] **[Operator]** Report the undefined-output 502 to Executor (docs/ISSUES.md).
+- [ ] **[Operator]** Fork workflow: say where your upstreams live (orgs you control, or third parties). Decides whether fork support is possible with an App token.
+- [ ] **[Agent]** Later: an app page (UI) for identities and audit.
+- [ ] **[Agent]** Later: a credential helper that refreshes automatically.
+- [ ] **[Agent]** No agent identities exist now (`frontend-agent` and the temporary `refresh-smoke` were deleted). Create real ones with `upsert_agent_identity`.

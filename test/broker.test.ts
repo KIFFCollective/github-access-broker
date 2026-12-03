@@ -3,17 +3,20 @@ import type { Sql } from "apps";
 import { listAudit } from "../app/services/audit.js";
 import { containsUndefined } from "../app/services/json.js";
 import {
+  deleteAgentIdentity,
   getAgentIdentity,
   healthCheck,
   listAgentIdentities,
   mintInstallationToken,
   prepareGitSession,
+  refreshGitSession,
   upsertAgentIdentity,
   type UpsertRequest,
 } from "../app/services/broker.js";
 import type { Runtime } from "../app/services/github.js";
 import { fakeGitHub, json, NOW, testCredentials, testKeys } from "./helpers/github.js";
 import { createTestSql } from "./helpers/sql.js";
+import { SESSION_MAX_AGE_MS } from "../app/services/sessions.js";
 
 const creds = testCredentials();
 
@@ -127,6 +130,7 @@ describe("prepare_git_session", () => {
     });
     expect(result.identity.attribution_note).toMatch(/not a separate GitHub user/);
     expect(result.git_env["GH_TOKEN"]).toBe("ghs_TESTTOKEN");
+    expect(result.session_id).toMatch(/^gs_[0-9a-f-]{36}$/);
 
     const mint = calls.find((c) => c.path.endsWith("/access_tokens"));
     expect(mint?.body).toEqual({
@@ -320,17 +324,98 @@ describe("health_check", () => {
   });
 });
 
+describe("refresh_git_session", () => {
+  const refresh = (sessionId: string) => ({ sessionId, callerNote: undefined });
+
+  it("mints again for the session's stored scope and audits it as a refresh", async () => {
+    const sql = createTestSql();
+    const { runtime, calls } = fakeGitHub();
+    await seed(sql, runtime);
+    const first = await prepareGitSession(
+      creds,
+      runtime,
+      sql,
+      session("frontend-agent", { repositories: ["acme/web"], permissions: { contents: "read" } }),
+    );
+    const refreshed = await refreshGitSession(creds, runtime, sql, refresh(first.session_id));
+
+    expect(refreshed.session_id).toBe(first.session_id);
+    expect(refreshed.token).toBe("ghs_TESTTOKEN");
+    expect(refreshed.identity.agent).toBe("frontend-agent");
+    const mints = calls.filter((c) => c.path.endsWith("/access_tokens"));
+    expect(mints).toHaveLength(2);
+    expect(mints[1]?.body).toEqual(mints[0]?.body);
+    expect(mints[1]?.body).toEqual({ repositories: ["web"], permissions: { contents: "read" } });
+    const [latest] = listAudit(sql, { limit: 1 });
+    expect(latest).toMatchObject({ tool: "refresh_git_session", status: "success" });
+  });
+
+  it("re-checks the agent, so a deactivated agent cannot refresh", async () => {
+    const sql = createTestSql();
+    const { runtime } = fakeGitHub();
+    await seed(sql, runtime);
+    const first = await prepareGitSession(creds, runtime, sql, session());
+    await seed(sql, runtime, { active: false });
+    await expect(refreshGitSession(creds, runtime, sql, refresh(first.session_id))).rejects.toThrow(
+      /inactive_agent/,
+    );
+  });
+
+  it("refuses unknown and expired sessions", async () => {
+    const sql = createTestSql();
+    const { runtime } = fakeGitHub();
+    await seed(sql, runtime);
+    await expect(refreshGitSession(creds, runtime, sql, refresh("gs_nope"))).rejects.toThrow(
+      /unknown_session/,
+    );
+    const first = await prepareGitSession(creds, runtime, sql, session());
+    const later = { ...runtime, now: () => NOW + SESSION_MAX_AGE_MS + 1 };
+    await expect(refreshGitSession(creds, later, sql, refresh(first.session_id))).rejects.toThrow(
+      /session_expired/,
+    );
+  });
+});
+
+describe("delete_agent_identity", () => {
+  it("removes the identity and its sessions but keeps the audit", async () => {
+    const sql = createTestSql();
+    const { runtime } = fakeGitHub();
+    await seed(sql, runtime);
+    const first = await prepareGitSession(creds, runtime, sql, session());
+    const result = deleteAgentIdentity(sql, "frontend-agent");
+
+    expect(result).toEqual({ deleted: "frontend-agent", sessions_deleted: 1 });
+    expect(listAgentIdentities(sql).identities).toHaveLength(0);
+    await expect(
+      refreshGitSession(creds, runtime, sql, {
+        sessionId: first.session_id,
+        callerNote: undefined,
+      }),
+    ).rejects.toThrow(/unknown_session/);
+    expect(listAudit(sql, { limit: 10 }).length).toBeGreaterThan(0);
+  });
+
+  it("reports an unknown agent", () => {
+    expect(() => deleteAgentIdentity(createTestSql(), "ghost")).toThrow(/unknown_agent/);
+  });
+});
+
 describe("tool outputs are JSON-safe", () => {
   // Executor's host fails a tool call with an opaque 502 when its output holds `undefined`.
   it("never contains undefined values", async () => {
     const sql = createTestSql();
     const { runtime } = fakeGitHub();
     const upserted = await seed(sql, runtime);
+    const prepared = await prepareGitSession(creds, runtime, sql, session());
     const outputs: unknown[] = [
       upserted,
       getAgentIdentity(sql, "frontend-agent"),
       listAgentIdentities(sql),
-      await prepareGitSession(creds, runtime, sql, session()),
+      prepared,
+      await refreshGitSession(creds, runtime, sql, {
+        sessionId: prepared.session_id,
+        callerNote: undefined,
+      }),
       await mintInstallationToken(creds, runtime, sql, {
         agent: undefined,
         repositories: ["acme/web"],
@@ -344,6 +429,7 @@ describe("tool outputs are JSON-safe", () => {
         fakeGitHub({ override: { "GET /app": () => json({ message: "bad" }, 401) } }).runtime,
         sql,
       ),
+      deleteAgentIdentity(sql, "frontend-agent"),
     ];
     for (const output of outputs) {
       expect(containsUndefined(output)).toBe(false);
