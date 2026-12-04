@@ -97,6 +97,26 @@ describe("git_env credential helper", () => {
     expect(output).toContain("password=ghs_TESTTOKEN");
   });
 
+  it("sends SSH remotes over HTTPS in this environment only", () => {
+    const env = gitEnv("ghs_TESTTOKEN", commitIdentity(identity(), bot, true));
+    const home = mkdtempSync(join(tmpdir(), "broker-git-"));
+    const run = (url: string) =>
+      execFileSync("git", ["ls-remote", "--get-url", url], {
+        env: {
+          PATH: process.env["PATH"],
+          HOME: home,
+          USERPROFILE: home,
+          GIT_CONFIG_NOSYSTEM: "1",
+          ...env,
+        },
+        encoding: "utf8",
+      }).trim();
+    expect(run("git@github.com:acme/web.git")).toBe("https://github.com/acme/web.git");
+    expect(run("ssh://git@github.com/acme/web.git")).toBe("https://github.com/acme/web.git");
+    expect(run("git@gitlab.com:acme/web.git")).toBe("git@gitlab.com:acme/web.git");
+    expect(env["GIT_CONFIG_COUNT"]).toBe("4");
+  });
+
   it("carries the identity and token variables", () => {
     const env = gitEnv("ghs_TESTTOKEN", commitIdentity(identity(), bot, true));
     expect(env).toMatchObject({

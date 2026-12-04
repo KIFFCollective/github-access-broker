@@ -43,6 +43,19 @@ refreshed for 7 days.
 It works only with GitHub (the name is deliberate), and it is a GitHub **App** broker: every
 agent acts as the App's bot.
 
+## Git credential helper
+
+`helper/git-credential-github-access-broker.ts` lets plain git use the broker: inside a folder you
+choose, git asks it for a token whenever it needs one, so nothing has to be exported or
+refreshed. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
+
+## Skills
+
+- `github-access-broker`: day-to-day use by agents (sessions, refresh, what to do when blocked,
+  forks).
+- `onboard-agent`: an agent and an operator set up a new identity together, with the operator
+  approving, then wire up the machine.
+
 ## Attribution and limitations
 
 Read these before relying on the broker. They are part of the contract.
@@ -95,6 +108,7 @@ app/                 the deployable Executor app (uploaded as-is; node_modules i
   migrations/        SQLite schema, applied on deploy (never edit an applied file)
   skills/            SKILL.md shipped to agents
 test/                unit tests
+helper/              git credential helper that gets tokens from the broker (plain Node)
 scripts/             deploy and the manual end-to-end smoke test
 docs/                SPEC, DECISIONS, TODO, REFERENCES, ISSUES, roadmap, setup guide
 ```

@@ -150,6 +150,33 @@ The app has a page in Executor (open the app and choose its page, or call
 and delete them, shows the mint audit with filters, and runs the health check. It uses the same
 tools as the CLI, so the same approvals apply, and it never shows a token.
 
+## 11. Switch a machine over from personal credentials
+
+Clones made with your own login do not need to be cloned again. Two ways to move them to the
+broker; the `onboard-agent` skill walks an agent and an operator through either:
+
+- **Per agent session.** The agent exports `git_env` from `prepare_git_session`. For that shell
+  it overrides saved credentials (keychain, Git Credential Manager), `gh`'s login and the commit
+  identity, and sends `git@github.com:` remotes over HTTPS. Your own shells are unchanged.
+- **Per folder, with the credential helper.** From a checkout of this repository, run
+  `node helper/git-credential-github-access-broker.ts setup --agent <name> > ~/.gitconfig-<name>`
+  and include the file for the agent's folder only:
+
+  ```ini
+  [includeIf "gitdir:~/agents/<name>/"]
+      path = ~/.gitconfig-<name>
+  ```
+
+  Git in that folder then asks the broker for a token whenever it needs one (no exports, no
+  expiry handling), commits as the App bot and uses HTTPS for SSH remotes. It needs Node 24+,
+  git 2.41+ and an Executor CLI sign-in on the machine. The helper stores only the session ID
+  (under `%LOCALAPPDATA%github-access-broker` or `~/.local/state/github-access-broker`), never
+  the token; each git command that talks to GitHub mints a fresh token.
+
+Neither way removes your personal credentials. An agent that runs git outside these paths can
+still use them. For a hard boundary, run agents as a separate OS user or in a container that has
+no personal GitHub login.
+
 ## Remove an agent
 
 To pause an agent, set `active: false` with `upsert_agent_identity`; it can be re-enabled

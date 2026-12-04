@@ -14,5 +14,5 @@
     "types": ["node"],
     "jsx": "react-jsx"
   },
-  "include": ["app/**/*.ts", "app/**/*.tsx", "test/**/*.ts", "vite.config.ts"]
+  "include": ["helper/**/*.ts", "app/**/*.ts", "app/**/*.tsx", "test/**/*.ts", "vite.config.ts"]
 }

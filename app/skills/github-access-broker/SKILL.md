@@ -42,8 +42,8 @@ always pass `repositories` so your token is narrowed to what you need.
    `export NAME='value'` for each entry. Do not write them to a file, `.bashrc` or `.git/config`.
 2. Use HTTPS remotes: `git clone https://github.com/acme/web.git`. The `GIT_CONFIG_*` entries in
    `git_env` install a credential helper for this environment only. It answers git with
-   `x-access-token` and the token from `$GH_TOKEN`, so nothing is written to disk. Convert SSH
-   remotes with `git remote set-url origin https://github.com/<owner>/<repo>.git`.
+   `x-access-token` and the token from `$GH_TOKEN`, so nothing is written to disk. `git_env` also
+   sends `git@github.com:` remotes over HTTPS, so existing SSH clones work as they are.
 3. Commit and push normally. `GIT_AUTHOR_*` and `GIT_COMMITTER_*` set the commit identity.
    `gh` reads `GH_TOKEN` automatically.
 4. If you can only export the identity and token variables, use `credential_helper_snippet`
@@ -51,6 +51,11 @@ always pass `repositories` so your token is narrowed to what you need.
 
 Requirements: git 2.31 or later for `GIT_CONFIG_*`. If `GIT_CONFIG_COUNT` is already set in
 your environment, merge the entries rather than overwriting it.
+
+If your shell does not keep exported variables between commands, apply `git_env` to each git
+command. If git already answers without any of this (the folder uses the broker's credential
+helper; `git config github-access-broker.agent` prints a name), just use git: the helper fetches
+and refreshes tokens itself.
 
 ## Keep working after expiry
 

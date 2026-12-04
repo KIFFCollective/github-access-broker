@@ -93,11 +93,20 @@ export const CREDENTIAL_HELPER =
 const HELPER_KEY = "credential.https://github.com.helper";
 
 /**
+ * Rewrites SSH remotes to HTTPS for this environment only, so clones made with
+ * `git@github.com:owner/repo.git` push with the broker token instead of a personal SSH key.
+ * `insteadOf` is multi-valued; each entry adds one prefix.
+ */
+export const HTTPS_REWRITE_KEY = "url.https://github.com/.insteadOf";
+export const SSH_PREFIXES = ["git@github.com:", "ssh://git@github.com/"] as const;
+
+/**
  * Environment variables to export before running git or gh.
  *
  * `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` (git 2.31 and later) add config
  * for every git command in the environment without writing any file, so exporting this block is
- * enough for `git push` over HTTPS. If the agent already sets `GIT_CONFIG_COUNT`, it must merge.
+ * enough for `git push` over HTTPS, including from clones whose remote is an SSH URL. If the agent
+ * already sets `GIT_CONFIG_COUNT`, it must merge.
  */
 export function gitEnv(token: string, identity: CommitIdentity): Record<string, string> {
   return {
@@ -108,11 +117,17 @@ export function gitEnv(token: string, identity: CommitIdentity): Record<string, 
     GH_TOKEN: token,
     GITHUB_TOKEN: token,
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_COUNT: String(2 + SSH_PREFIXES.length),
     GIT_CONFIG_KEY_0: HELPER_KEY,
     GIT_CONFIG_VALUE_0: "",
     GIT_CONFIG_KEY_1: HELPER_KEY,
     GIT_CONFIG_VALUE_1: CREDENTIAL_HELPER,
+    ...Object.fromEntries(
+      SSH_PREFIXES.flatMap((prefix, i) => [
+        [`GIT_CONFIG_KEY_${i + 2}`, HTTPS_REWRITE_KEY],
+        [`GIT_CONFIG_VALUE_${i + 2}`, prefix],
+      ]),
+    ),
   };
 }
 
@@ -136,7 +151,7 @@ export function usageNotes(options: {
 }): string[] {
   const notes = [
     "Export git_env (or equivalent) before git commit/push.",
-    "Prefer HTTPS remotes with x-access-token: use https://github.com/<owner>/<repo>.git; the credential helper in git_env supplies x-access-token and $GH_TOKEN.",
+    "Prefer HTTPS remotes with x-access-token: use https://github.com/<owner>/<repo>.git; the credential helper in git_env supplies x-access-token and $GH_TOKEN. git_env also rewrites git@github.com: remotes to HTTPS, so existing SSH clones work without changing their remote.",
     "Do not persist the token to disk; call refresh_git_session with session_id after expiry.",
     `The token expires at ${options.expiresAt}. To keep working after that, call refresh_git_session with this session_id and export the new git_env. Git saying "Authentication failed" usually means the token expired.`,
     'If GitHub refuses an action with 403 or "permission denied" while the token is still valid, the agent lacks access: commit your work locally, report exactly what was refused, and wait. Once an operator fixes access, refresh_git_session (or prepare_git_session for a different scope) picks it up.',
