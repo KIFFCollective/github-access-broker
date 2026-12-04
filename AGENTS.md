@@ -20,6 +20,7 @@ Project: GitHub Access Broker (repo folder `agent-passport`), built as an Execut
   `node_modules/apps/types/` before using a framework feature. The host may run an older
   framework than the docs describe; the pinned types win.
 - Run `pnpm check`, `pnpm typecheck` and `pnpm test` before deploying.
+- Run `pnpm check` to type-check, lint and test in one command, instead of running each tool separately.
 
 ## Style
 
