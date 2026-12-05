@@ -13,8 +13,9 @@ global_config() {
   git config --global --includes --path --get "$1" 2>/dev/null
 }
 
+# Nothing when there is no repository yet: `git init` already runs reference-transaction.
 default_hooks() {
-  echo "$(git rev-parse --git-common-dir)/hooks"
+  common=$(git rev-parse --git-common-dir 2>/dev/null) && echo "$common/hooks"
 }
 
 if [ "$scope" = local ]; then
@@ -36,6 +37,7 @@ else
     own=$(default_hooks)
 fi
 
+[ -n "$own" ] || exit 0
 target=$own/$hook
 [ -f "$target" ] && [ -x "$target" ] || exit 0
 # Never run ourselves again.

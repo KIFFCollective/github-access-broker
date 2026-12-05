@@ -50,7 +50,7 @@ projects folder serves a person and their agents in the same clones: agent sessi
 token whenever git needs one, and everyone else falls through to their own login. It also has a
 manual override (`mode`), a `status` command (`--check` also asks the broker whether the agent may
 reach the current repository) and an optional hook, per repository or global, that adds the
-`Agent:` commit trailer. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
+`Agent:` commit trailer. Orca bots can each have their own identity. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
 
 ## Skills
 

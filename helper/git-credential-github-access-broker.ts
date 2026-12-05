@@ -15,8 +15,9 @@
  * It runs with plain Node (24 or later strips the TypeScript types), has no dependencies and no
  * relative imports. Keep git-hook.sh next to it, which setup-hooks installs.
  *
- * What it stores: only the session ID, in a small file per agent. A session ID cannot be used
- * without an Executor sign-in that reaches the broker. The token is printed to git and never
+ * What it stores: the session ID, in a small file per agent, and for a few minutes which Orca bot
+ * an Orca session belongs to. A session ID cannot be used without an Executor sign-in that
+ * reaches the broker. The token is printed to git and never
  * written to disk. The tradeoff: every git command that talks to GitHub mints a fresh token (one
  * Executor call and one audit row). Simple and safe beats a token cache here.
  *
@@ -215,6 +216,19 @@ function git(args: readonly string[], options: { cwd?: string; env?: NodeJS.Proc
 export interface ConfigReader {
   get(key: string): string | undefined;
   getAll(key: string): string[];
+  /** Orca bot name to broker identity, from `[github-access-broker "<bot>"] agent`. */
+  botAgents?(): Map<string, string>;
+}
+
+/** From `git config --null --get-regexp` output. Later entries win, as they do in git. */
+export function parseBotAgents(configOutput: string): Map<string, string> {
+  const bots = new Map<string, string>();
+  for (const entry of configOutput.split("\0")) {
+    const [key = "", value = ""] = entry.split("\n");
+    const bot = key.slice(CONFIG_SECTION.length + 1, -".agent".length);
+    if (bot && value) bots.set(bot, value);
+  }
+  return bots;
 }
 
 const gitConfig: ConfigReader = {
@@ -227,6 +241,10 @@ const gitConfig: ConfigReader = {
     const result = git(["config", "--get-all", key]);
     return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : [];
   },
+  botAgents() {
+    const pattern = `^${CONFIG_SECTION}\\..+\\.agent$`;
+    return parseBotAgents(git(["config", "--null", "--get-regexp", pattern]).stdout);
+  },
 };
 
 /**
@@ -236,6 +254,141 @@ const gitConfig: ConfigReader = {
 function plainEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const perShell = /^GIT_(CONFIG_(COUNT|KEY_\d+|VALUE_\d+|PARAMETERS)|DIR|WORK_TREE|COMMON_DIR)$/;
   return Object.fromEntries(Object.entries(env).filter(([name]) => !perShell.test(name)));
+}
+
+// Which Orca bot? ----------------------------------------------------------------------------
+
+/** Runs one read-only `orca` command with `--json` and returns its `result`. */
+export type RunOrca = (args: readonly string[]) => unknown;
+
+/** Bot names reach a command line (cmd.exe on Windows), so nothing a shell would interpret. */
+const BOT_NAME = /^[\p{L}\p{N}_][\p{L}\p{N} _.-]*$/u;
+
+/** How far up a chain of workers to look for the bot that started it. */
+const MAX_DISPATCH_DEPTH = 4;
+
+const BOT_CACHE_MS = 10 * 60 * 1000;
+
+export function orcaRunner(env: NodeJS.ProcessEnv = process.env): RunOrca {
+  // Without the caller's identity, Orca lists the workers of every Run, not only the caller's own.
+  const { ORCA_AGENT_SESSION_ID: _session, ORCA_TERMINAL_HANDLE: _terminal, ...rest } = env;
+  return (args) => {
+    const full = [...args, "--json"];
+    const cli = env["ORCA_CLI_COMMAND"];
+    const [command, commandArgs] = cli?.toLowerCase().endsWith(".exe")
+      ? [cli, full]
+      : process.platform === "win32"
+        ? ["cmd.exe", ["/d", "/s", "/c", "orca", ...full]]
+        : [cli || "orca", full];
+    const result = spawnSync(command, commandArgs, {
+      // Not the repository: Windows would run an `orca` program found in the current directory.
+      cwd: homedir(),
+      env: rest,
+      encoding: "utf8",
+      timeout: 10_000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (result.error) throw new Error(`could not run the orca CLI: ${result.error.message}`);
+    let output: { ok?: boolean; result?: unknown; error?: { message?: string } };
+    try {
+      output = JSON.parse(result.stdout) as typeof output;
+    } catch {
+      throw new Error("the orca CLI gave no readable output");
+    }
+    if (!output.ok) throw new Error(output.error?.message ?? "the orca command failed");
+    return output.result;
+  };
+}
+
+function botChats(bot: string, run: RunOrca): Set<string> {
+  try {
+    const { chats } = run(["bot", "chats", "--bot", bot, "--all"]) as { chats: { id: string }[] };
+    return new Set(chats.map((chat) => chat.id));
+  } catch (error) {
+    // A mapping for a bot this machine does not have is not a failure.
+    if (/no bot named/i.test((error as Error).message)) return new Set();
+    throw error;
+  }
+}
+
+/** The session that dispatched this one, if it is an orchestration worker. */
+function dispatcher(sessionId: string, run: RunOrca): string | undefined {
+  const { workers } = run(["orchestration", "worker-list", "--full", "--limit", "100"]) as {
+    workers: { taskId?: string; resource?: { endpointIncarnation?: string } | null }[];
+  };
+  const task = workers.find(
+    (worker) => worker.resource?.endpointIncarnation === `structured:${sessionId}`,
+  )?.taskId;
+  if (!task) return undefined;
+  const { dispatch } = run(["orchestration", "dispatch-show", "--task", task]) as {
+    dispatch?: { assignee_orca_session_id?: string; creator_orca_session_id?: string };
+  };
+  return dispatch?.assignee_orca_session_id === sessionId
+    ? dispatch.creator_orca_session_id
+    : undefined;
+}
+
+/**
+ * The bot this Orca session belongs to: one of the bot's own chats, or a worker started (directly
+ * or through other workers) from one. Orca puts no bot name in the environment, so we ask it.
+ */
+export function findOrcaBot(
+  sessionId: string,
+  bots: readonly string[],
+  run: RunOrca,
+): string | undefined {
+  const chats = new Map(
+    bots.filter((bot) => BOT_NAME.test(bot)).map((bot) => [bot, botChats(bot, run)]),
+  );
+  let id: string | undefined = sessionId;
+  for (let depth = 0; id && depth <= MAX_DISPATCH_DEPTH; depth++) {
+    for (const [bot, ids] of chats) if (ids.has(id)) return bot;
+    id = dispatcher(id, run);
+  }
+  return undefined;
+}
+
+export interface BotLookup {
+  readonly bot?: string;
+  /** Why Orca could not be asked. The default agent is used then. */
+  readonly problem?: string;
+}
+
+export type FindBot = (sessionId: string, bots: readonly string[]) => BotLookup;
+
+/** `findOrcaBot`, remembering the answer briefly: git may ask several times in one command. */
+export function cachedBotFinder(directory: string, run: RunOrca, now = Date.now): FindBot {
+  return (sessionId, bots) => {
+    // The ID names a file, so take only what an Orca ID looks like.
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(sessionId)) return { problem: "odd Orca session ID" };
+    const file = join(directory, "bots", `${sessionId}.json`);
+    const asked = JSON.stringify([...bots].sort());
+    try {
+      const saved = JSON.parse(readFileSync(file, "utf8")) as {
+        asked?: string;
+        bot?: string;
+        at?: number;
+      };
+      if (saved.asked === asked && now() - (saved.at ?? 0) < BOT_CACHE_MS) {
+        return saved.bot ? { bot: saved.bot } : {};
+      }
+    } catch {
+      // No usable cache; ask Orca.
+    }
+    let bot: string | undefined;
+    try {
+      bot = findOrcaBot(sessionId, bots, run);
+    } catch (error) {
+      return { problem: (error as Error).message };
+    }
+    try {
+      mkdirSync(join(directory, "bots"), { recursive: true, mode: 0o700 });
+      writeFileSync(file, `${JSON.stringify({ asked, bot, at: now() })}\n`, { mode: 0o600 });
+    } catch {
+      // The cache only saves time.
+    }
+    return bot ? { bot } : {};
+  };
 }
 
 // Who is asking? -----------------------------------------------------------------------------
@@ -248,6 +401,10 @@ export interface Resolution {
   readonly use: "broker" | "own" | "refuse";
   readonly why: string;
   readonly agent?: string;
+  /** How the Orca bot mapping went, when one is configured and this is an Orca session. */
+  readonly orcaBot?: string;
+  /** Set when the bot could not be looked up, so the default agent stands in. */
+  readonly warning?: string;
 }
 
 function matchedMarker(env: NodeJS.ProcessEnv, markers: readonly string[]): string | undefined {
@@ -260,11 +417,15 @@ function matchedMarker(env: NodeJS.ProcessEnv, markers: readonly string[]): stri
 /**
  * Decide whose credentials git should get. `mode off` beats everything. Otherwise an explicit
  * BROKER_AGENT picks the identity; failing that, an agent marker (or `mode on`) picks the
- * configured default agent.
+ * identity mapped to the session's Orca bot, else the configured default agent.
+ *
+ * Tradeoff: when Orca cannot be asked, a mapped bot gets the default agent. The token and trailer
+ * are then the bot team's, never the person's, but name the wrong bot; a warning says so.
  */
 export function resolveSession(
   env: NodeJS.ProcessEnv = process.env,
   config: ConfigReader = gitConfig,
+  findBot: FindBot = cachedBotFinder(stateDirectory(env), orcaRunner(env)),
 ): Resolution {
   const configured = config.get(`${CONFIG_SECTION}.mode`) ?? "auto";
   const mode: Mode = configured === "on" || configured === "off" ? configured : "auto";
@@ -282,7 +443,21 @@ export function resolveSession(
     : marker
       ? `agent marker ${marker} matched`
       : "mode is on";
-  const agent = explicit || config.get(`${CONFIG_SECTION}.agent`);
+  const bots = config.botAgents?.() ?? new Map<string, string>();
+  const sessionId = env["ORCA_AGENT_SESSION_ID"];
+  const found = !explicit && sessionId && bots.size ? findBot(sessionId, [...bots.keys()]) : null;
+  const mapped = found?.bot ? bots.get(found.bot) : undefined;
+  const agent = explicit || mapped || config.get(`${CONFIG_SECTION}.agent`);
+  const lookup = found && {
+    orcaBot: mapped
+      ? `${found.bot} (agent ${mapped})`
+      : found.problem
+        ? `lookup failed, using the default agent: ${found.problem}`
+        : "not a mapped bot's session, using the default agent",
+    ...(found.problem
+      ? { warning: `could not find this session's Orca bot (${found.problem})` }
+      : {}),
+  };
   // Falling through here would hand the person's own login to an agent, so stop instead.
   if (!agent) {
     return {
@@ -294,7 +469,7 @@ export function resolveSession(
   if (!AGENT_NAME.test(agent)) {
     return { mode, use: "refuse", why: `${reason}, but "${agent}" is not a valid agent name` };
   }
-  return { mode, use: "broker", why: reason, agent };
+  return { mode, use: "broker", why: reason, agent, ...lookup };
 }
 
 export function readConfig(agent: string, config: ConfigReader = gitConfig): HelperConfig {
@@ -476,6 +651,7 @@ function credentialGet(): number {
   const session = resolveSession();
   if (session.use === "own") return 0;
   if (session.use === "refuse" || !session.agent) return refuse(session.why);
+  if (session.warning) say(`${session.warning}; using agent ${session.agent}`);
   try {
     const config = readConfig(session.agent);
     const result = getSessionPackage(config, executorRunner(config), fileStore(stateDirectory()));
@@ -591,6 +767,7 @@ export function statusReport(
     `mode: ${session.mode}`,
     `reason: ${session.why}`,
     `agent: ${session.agent ?? "none"}`,
+    ...(session.orcaBot ? [`orca bot: ${session.orcaBot}`] : []),
     `session cached: ${session.agent ? (cached ? "yes" : "no") : "n/a"}`,
     `github.com credentials: ${credentials}`,
     `commit author: ${author ?? "not set"}`,
@@ -781,6 +958,7 @@ function trailer(file: string | undefined): number {
   if (!file) return 2;
   const session = resolveSession();
   if (session.use !== "broker") return 0;
+  if (session.warning) say(`${session.warning}; using agent ${session.agent}`);
   // Leave an empty message empty, so that git still aborts the commit.
   const [message = ""] = readFileSync(file, "utf8").split(/^.*-{8,} >8 -{8,}.*$/m);
   const stripped = spawnSync("git", ["stripspace", "--strip-comments"], {

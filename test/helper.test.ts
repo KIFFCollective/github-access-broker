@@ -3,7 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  cachedBotFinder,
   checkAccess,
+  findOrcaBot,
+  parseBotAgents,
   fileStore,
   formatCredential,
   getSessionPackage,
@@ -16,6 +19,7 @@ import {
   resolveSession,
   statusReport,
   type ConfigReader,
+  type RunOrca,
   type RunTool,
   type SessionStore,
 } from "../helper/git-credential-github-access-broker.js";
@@ -324,5 +328,107 @@ describe("the person's helpers and status", () => {
     expect(statusReport({ mode: "auto", use: "own", why: "" }, ["manager"], false, "")).toContain(
       "not set up for this directory",
     );
+  });
+});
+
+/** Ringmaster's chat dispatched a worker, which dispatched another. */
+function fakeOrca() {
+  const calls: string[] = [];
+  const chats: Record<string, string[]> = { Ringmaster: ["home-r"], Pip: ["home-p"] };
+  const dispatchedBy: Record<string, string> = { worker: "home-r", helper: "worker" };
+  const run: RunOrca = (args) => {
+    calls.push(args.join(" "));
+    const value = args[args.length - 1] ?? "";
+    if (args[1] === "chats") {
+      const found = chats[args[3] ?? ""];
+      if (!found) throw new Error(`No bot named ${args[3]}`);
+      return { chats: found.map((id) => ({ id })) };
+    }
+    if (args[1] === "worker-list") {
+      return {
+        workers: Object.keys(dispatchedBy).map((id) => ({
+          taskId: id,
+          resource: { endpointIncarnation: `structured:${id}` },
+        })),
+      };
+    }
+    return {
+      dispatch: {
+        assignee_orca_session_id: value,
+        creator_orca_session_id: dispatchedBy[value],
+      },
+    };
+  };
+  return { run, calls };
+}
+
+describe("one identity per Orca bot", () => {
+  const bots = ["Ringmaster", "Pip", "Gone"];
+
+  it("finds a bot's own chats and the workers they dispatched", () => {
+    const { run } = fakeOrca();
+    expect(findOrcaBot("home-p", bots, run)).toBe("Pip");
+    expect(findOrcaBot("worker", bots, run)).toBe("Ringmaster");
+    expect(findOrcaBot("helper", bots, run)).toBe("Ringmaster");
+    expect(findOrcaBot("someone", bots, run)).toBeUndefined();
+  });
+
+  it("never puts a bot name a shell could interpret on a command line", () => {
+    const { run, calls } = fakeOrca();
+    findOrcaBot("home-p", ["Pip & calc", "--all", "Pip"], run);
+    expect(calls).toEqual(["bot chats --bot Pip --all"]);
+  });
+
+  it("remembers the answer briefly, but not a failure", () => {
+    const directory = mkdtempSync(join(tmpdir(), "bots-"));
+    const { run, calls } = fakeOrca();
+    let time = 0;
+    let down = true;
+    const find = cachedBotFinder(
+      directory,
+      (args) => {
+        if (down) throw new Error("Orca is not running");
+        return run(args);
+      },
+      () => time,
+    );
+    expect(find("home-p", ["Pip"])).toEqual({ problem: "Orca is not running" });
+    down = false;
+    expect(find("home-p", ["Pip"])).toEqual({ bot: "Pip" });
+    expect(find("home-p", ["Pip"])).toEqual({ bot: "Pip" });
+    expect(calls).toHaveLength(1);
+    time = 11 * 60 * 1000;
+    find("home-p", ["Pip"]);
+    expect(calls).toHaveLength(2);
+    expect(find("../x", ["Pip"]).problem).toBeDefined();
+  });
+
+  it("picks the mapped identity, falling back to the default agent", () => {
+    const mapping = parseBotAgents(
+      "github-access-broker.Pip.agent\nold\0github-access-broker.Pip.agent\npip\0",
+    );
+    expect(mapping).toEqual(new Map([["Pip", "pip"]]));
+    const config: ConfigReader = {
+      get: (key) => (key.endsWith(".agent") ? "ringmaster" : undefined),
+      getAll: () => [],
+      botAgents: () => mapping,
+    };
+    const env = { ORCA_AGENT_SESSION_ID: "s1" };
+    const pip = resolveSession(env, config, () => ({ bot: "Pip" }));
+    expect(pip.agent).toBe("pip");
+    expect(statusReport(pip, [], false, undefined)).toContain("orca bot: Pip (agent pip)");
+    expect(resolveSession(env, config, () => ({})).agent).toBe("ringmaster");
+    const failed = resolveSession(env, config, () => ({ problem: "no Orca" }));
+    expect(failed).toMatchObject({
+      agent: "ringmaster",
+      warning: expect.stringContaining("no Orca"),
+    });
+
+    const never = () => {
+      throw new Error("Orca must not be asked");
+    };
+    expect(resolveSession({ ...env, BROKER_AGENT: "docs" }, config, never).agent).toBe("docs");
+    expect(resolveSession({}, config, never).use).toBe("own");
+    expect(resolveSession({ CLAUDECODE: "1" }, config, never).agent).toBe("ringmaster");
   });
 });
