@@ -76,7 +76,7 @@ Requires Node 26 (or 24) and pnpm 12.
 
 ```sh
 pnpm install
-pnpm check       # format, lint and type check (Vite+)
+pnpm check       # format, lint, type check and tests
 pnpm typecheck   # tsc over app/, test/ (strict, NodeNext like Executor's build)
 pnpm test        # unit tests; GitHub is mocked, SQLite is node:sqlite
 ```
