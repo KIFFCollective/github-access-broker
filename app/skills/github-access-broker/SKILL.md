@@ -56,7 +56,7 @@ If your shell does not keep exported variables between commands, apply `git_env`
 command. If the folder already uses the broker's credential helper
 (`git config github-access-broker.agent` prints a name), just use git: in an agent session the
 helper fetches and refreshes tokens itself. Its `status` command says which identity git would
-use and why. If git stops with a `github-access-broker:` message, report it; do not look for
+use and why, and `status --check` also asks whether you may reach this repository. If git stops with a `github-access-broker:` message, report it; do not look for
 another login.
 
 ## Keep working after expiry

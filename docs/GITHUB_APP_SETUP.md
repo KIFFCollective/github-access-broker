@@ -231,9 +231,26 @@ H mode on           # this repository: always use the broker
 H mode off --global # everywhere: never use the broker
 H mode auto         # back to detection
 H status            # which identity git would use here, and why (no secrets)
+H status --check    # also ask the broker whether the agent may reach this repository
 ```
 
 The mode is stored as `github-access-broker.mode`.
+
+Plain `status` reads local settings only. `status --check` takes the repository from the current
+branch's push remote and asks the broker for a token for it, which is discarded inside Executor
+and never printed. It proves that the CLI is signed in, the broker answers, the agent is active
+and allowed on the repository, and the App can grant the listed permissions. It does not check
+branch rules. It exits 1 when it fails and adds one row to the mint audit.
+
+### When git stops with an error
+
+| Message starts with                        | What to do                                                          |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| `The executor CLI failed (NotSignedIn)`    | Run the `executor login --host ...` command the message gives       |
+| `The executor CLI failed (<other code>)`   | Read the message; check the host and sign-in with `executor whoami` |
+| `The broker call is waiting for approval`  | An operator must let the call run without approval                  |
+| `Unexpected output from executor`          | Check that the `executor` CLI is installed and on `PATH`            |
+| `[repository_not_allowed]` and other codes | The broker refused: see Troubleshooting below                       |
 
 ### Commit author
 
@@ -278,11 +295,22 @@ export default {
 
 ### Commit trailer (optional)
 
+Install it for one repository, or for every repository:
+
 ```sh
-H setup-hooks
+H setup-hooks --local   # this repository and its worktrees only
+H setup-hooks           # every repository (global git config)
 ```
 
-This writes hook scripts to the helper's state directory and sets the **global**
+**Per repository.** `--local` writes the hooks to `.git/github-access-broker-hooks` and sets that
+repository's `core.hooksPath`; nothing global changes and no tracked file is added. Afterwards each
+hook runs the one git would have run before: the global `core.hooksPath` if you have one, else
+`.git/hooks`. If the repository already sets `core.hooksPath` (husky does), add `--force`: that
+path is recorded and still run. Undo with the command it prints. Husky sets the path again on
+install, so rerun `setup-hooks --local --force` after that. Do not copy `git-hook.sh` by hand: its
+placeholders must be filled in.
+
+**Global.** Without `--local`, this writes hook scripts to the helper's state directory and sets the **global**
 `core.hooksPath`. In an agent session the `commit-msg` hook adds `Agent: <name>` if the message
 has no `Agent:` trailer. Other trailers, such as `Co-Authored-By:`, are left alone.
 
@@ -294,7 +322,8 @@ installed because its presence alone changes what git does.
 
 A repository that sets its own `core.hooksPath`, as husky does, overrides the global one: its
 hooks run as before but no trailer is added. To add it there too, set the path from the agent
-runtime's environment, which beats repository config. For Claude Code, add to the `env` above
+runtime's environment, which beats repository config (or use `setup-hooks --local --force`
+there). For Claude Code, add to the `env` above
 (use the directory `setup-hooks` printed):
 
 ```json

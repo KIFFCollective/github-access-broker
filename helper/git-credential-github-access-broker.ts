@@ -8,8 +8,8 @@
  *   fallback <helper> <op> -> run the person's own helper, keeping broker tokens out of it
  *   setup --agent <name>   -> print the .gitconfig fragment for a projects folder
  *   mode [on|off|auto]     -> show or set the manual override
- *   status                 -> which identity git would use here, and why
- *   setup-hooks            -> install the global hooks that add the `Agent:` commit trailer
+ *   status [--check]       -> which identity git would use here; --check asks the broker too
+ *   setup-hooks [--local]  -> install the hooks that add the `Agent:` commit trailer
  *   trailer <file>         -> used by the commit-msg hook
  *
  * It runs with plain Node (24 or later strips the TypeScript types), has no dependencies and no
@@ -51,8 +51,15 @@ export interface HelperConfig {
   readonly host: string | undefined;
 }
 
-/** Runs one broker tool and returns its result, or throws an Error with the broker's message. */
-export type RunTool = (tool: string, input: Record<string, unknown>) => unknown;
+/**
+ * Runs one broker tool and returns its result, or throws an Error with the broker's message.
+ * With `fields`, only those fields of the result leave Executor.
+ */
+export type RunTool = (
+  tool: string,
+  input: Record<string, unknown>,
+  fields?: readonly string[],
+) => unknown;
 
 export interface SessionPackage {
   readonly session_id: string;
@@ -123,24 +130,54 @@ export function getSessionPackage(
 
 // Executor CLI -------------------------------------------------------------------------------
 
-/** Pull the result or the error message out of `executor execute` JSON output. */
-export function readExecuteOutput(stdout: string): unknown {
-  let parsed: {
-    status?: string;
-    execution?: {
-      ok?: boolean;
-      value?: unknown;
-      error?: { message?: string; response?: { message?: string } };
+/** Output we could not read may still hold a token, so mask anything shaped like one. */
+const redact = (text: string) =>
+  text
+    .trim()
+    .slice(0, 300)
+    .replace(/gh[a-z]_[A-Za-z0-9_]+/g, "[token]");
+
+interface ExecuteOutput {
+  readonly status?: string;
+  readonly execution?: {
+    readonly ok?: boolean;
+    readonly value?: unknown;
+    readonly error?: {
+      readonly message?: string;
+      readonly response?: { readonly message?: string };
     };
   };
+  /** The CLI's own failure, such as NotSignedIn: the call never reached the broker. */
+  readonly error?: { readonly code?: string; readonly status?: number; readonly message?: string };
+}
+
+/** Pull the result or the error message out of `executor execute` JSON output. */
+export function readExecuteOutput(stdout: string, stderr = ""): unknown {
+  let parsed: ExecuteOutput;
   try {
-    parsed = JSON.parse(stdout);
+    parsed = JSON.parse(stdout) as ExecuteOutput;
   } catch {
-    throw new Error(`Unexpected output from executor: ${stdout.slice(0, 300)}`);
+    throw new Error(
+      `Unexpected output from executor: ${redact(stdout || stderr) || "nothing"}\nCheck that the executor CLI is installed and \`executor whoami\` works.`,
+    );
+  }
+  if (parsed.error) {
+    const { code = "error", status, message = "no message" } = parsed.error;
+    const next =
+      status === 401
+        ? "Sign in to Executor, then run git again."
+        : "Check your sign-in and the broker host with `executor whoami`, then run git again.";
+    throw new Error(`The executor CLI failed (${code}): ${message}\n${next}`);
+  }
+  if (parsed.status === "paused") {
+    const url = /"approvalUrl":\s*"([^"]+)"/.exec(stdout)?.[1];
+    throw new Error(
+      `The broker call is waiting for approval${url ? ` (${url})` : ""}. The helper cannot resume it: ask an operator to let this call run without approval, then run git again.`,
+    );
   }
   if (parsed.status !== "completed") {
     throw new Error(
-      `The broker call did not complete (status: ${parsed.status ?? "unknown"}). If it is waiting for approval, approve it and run git again.`,
+      `The broker call did not complete (status: ${parsed.status ?? "unknown"}): ${redact(stdout)}`,
     );
   }
   const execution = parsed.execution;
@@ -151,9 +188,12 @@ export function readExecuteOutput(stdout: string): unknown {
 }
 
 export function executorRunner(config: HelperConfig): RunTool {
-  return (tool, input) => {
+  return (tool, input, fields) => {
     // The program goes in on stdin, so no shell quoting is involved (the CLI is a .cmd on Windows).
-    const program = `return await tools[${JSON.stringify(config.slug)}][${JSON.stringify(tool)}](${JSON.stringify(input)})`;
+    const call = `await tools[${JSON.stringify(config.slug)}][${JSON.stringify(tool)}](${JSON.stringify(input)})`;
+    const program = fields
+      ? `const result = ${call}; return { ${fields.map((field) => `${field}: result.${field}`).join(", ")} }`
+      : `return ${call}`;
     const args = ["execute", "--file", "-", ...(config.host ? ["--host", config.host] : [])];
     // On Windows the CLI is a .cmd shim, which needs cmd.exe; the arguments are fixed strings.
     const [command, commandArgs] =
@@ -162,7 +202,7 @@ export function executorRunner(config: HelperConfig): RunTool {
         : ["executor", args];
     const result = spawnSync(command, commandArgs, { input: program, encoding: "utf8" });
     if (result.error) throw new Error(`Could not run the executor CLI: ${result.error.message}`);
-    return readExecuteOutput(result.stdout);
+    return readExecuteOutput(result.stdout, result.stderr);
   };
 }
 
@@ -557,7 +597,62 @@ export function statusReport(
   ].join("\n")}\n`;
 }
 
-function status(): number {
+/** `owner/name` of a github.com remote URL. The URL itself may hold a secret, so never print it. */
+export function githubRepository(url: string): string | undefined {
+  const match =
+    /^(?:https:\/\/(?:[^/@]*@)?github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(
+      url.trim(),
+    );
+  return match?.[1];
+}
+
+/** The repository `git push` would go to from here. */
+function currentRepository(): string | undefined {
+  const read = (args: string[]) => git(args).stdout.trim();
+  const branch = read(["branch", "--show-current"]);
+  const remote =
+    (branch && gitConfig.get(`branch.${branch}.pushRemote`)) ||
+    gitConfig.get("remote.pushDefault") ||
+    (branch && gitConfig.get(`branch.${branch}.remote`)) ||
+    "origin";
+  return githubRepository(read(["remote", "get-url", "--push", remote]));
+}
+
+/**
+ * Ask the broker for a token for just this repository. It applies the same rules as a real push
+ * (agent active, repository allowed, App installed), and the token never leaves Executor. It
+ * costs one audit row.
+ */
+export function checkAccess(agent: string, repository: string, run: RunTool): string {
+  const input = { agent, repositories: [repository], caller_note: "git credential helper check" };
+  const granted = run("mint_installation_token", input, ["permissions"]) as {
+    permissions: Record<string, string>;
+  };
+  const permissions = Object.entries(granted.permissions)
+    .map(([name, level]) => `${name}:${level}`)
+    .join(", ");
+  return `broker reachable; agent ${agent} may reach ${repository} (${permissions})`;
+}
+
+function check(session: Resolution): number {
+  // A person can check too: it then tests the agent configured for this directory.
+  const agent = session.agent ?? gitConfig.get(`${CONFIG_SECTION}.agent`);
+  const repository = currentRepository();
+  try {
+    if (session.use === "refuse") throw new Error(session.why);
+    if (!agent) throw new Error(`no agent is named: set git config ${CONFIG_SECTION}.agent`);
+    if (!repository) throw new Error("no github.com push remote in this directory");
+    const result = checkAccess(agent, repository, executorRunner(readConfig(agent)));
+    process.stdout.write(`check: ${result}\n`);
+    return 0;
+  } catch (error) {
+    const target = agent && repository ? ` (agent ${agent}, ${repository})` : "";
+    process.stdout.write(`check: failed${target}: ${(error as Error).message}\n`);
+    return 1;
+  }
+}
+
+function status(args: readonly string[]): number {
   const session = resolveSession();
   const cached = session.agent
     ? session.use === "broker" && fileStore(stateDirectory()).read(session.agent) !== undefined
@@ -565,7 +660,7 @@ function status(): number {
   const ident = git(["var", "GIT_AUTHOR_IDENT"]);
   const author = ident.status === 0 ? ident.stdout.replace(/ \d+ [+-]\d{4}\s*$/, "") : undefined;
   process.stdout.write(statusReport(session, readHelpers(), cached, author));
-  return 0;
+  return args.includes("--check") ? check(session) : 0;
 }
 
 // Hooks ------------------------------------------------------------------------------------------
@@ -604,39 +699,79 @@ export const HOOK_NAMES = [
   "p4-pre-submit",
 ];
 
-function setupHooks(args: readonly string[]): number {
-  const directory = resolve(argValue(args, "--dir") ?? join(stateDirectory(), "hooks")).replace(
-    /\\/g,
-    "/",
-  );
-  const options = { cwd: homedir(), env: plainEnvironment() };
-  const current = git(["config", "--path", "--get", "core.hooksPath"], options).stdout.trim();
-  const replacing = current !== "" && resolve(current) !== resolve(directory);
-  if (replacing && !args.includes("--force")) {
-    say(
-      `core.hooksPath is already ${current}. Run setup-hooks --force to replace it; its hooks will still be run.`,
-    );
-    return 1;
-  }
+/** Write git-hook.sh under every hook name. `scope` tells it what to run after itself. */
+function writeHooks(directory: string, scope: "global" | "local"): void {
   const script = readFileSync(join(thisFile(), "..", "git-hook.sh"), "utf8")
     .replace(/\r\n/g, "\n")
-    .replace("'@HELPER@'", () => shellQuote(thisFile().replace(/\\/g, "/")));
+    .replace("'@HELPER@'", () => shellQuote(thisFile().replace(/\\/g, "/")))
+    .replace("'@SCOPE@'", () => shellQuote(scope));
   mkdirSync(directory, { recursive: true });
   for (const name of HOOK_NAMES) {
     writeFileSync(join(directory, name), script);
     chmodSync(join(directory, name), 0o755);
   }
-  const set = (key: string, value: string) =>
-    git(["config", "--global", key, value], options).status === 0;
-  if (
-    (replacing && !set(`${CONFIG_SECTION}.previousHooksPath`, current)) ||
-    !set("core.hooksPath", directory)
-  ) {
-    say("could not write the global git config.");
+}
+
+function isBrokerHooks(directory: string): boolean {
+  try {
+    return readFileSync(join(directory, "commit-msg"), "utf8").includes("GitHub Access Broker's");
+  } catch {
+    return false;
+  }
+}
+
+function setupHooks(args: readonly string[]): number {
+  const local = args.includes("--local");
+  const scope = local ? "local" : "global";
+  const options = local ? { env: plainEnvironment() } : { cwd: homedir(), env: plainEnvironment() };
+  const read = (args: string[]) => git(args, options).stdout.trim();
+
+  let directory = resolve(argValue(args, "--dir") ?? join(stateDirectory(), "hooks"));
+  let top = homedir();
+  if (local) {
+    if (args.includes("--dir")) {
+      say("--local keeps its hooks inside the repository; leave out --dir.");
+      return 2;
+    }
+    const common = read(["rev-parse", "--git-common-dir"]);
+    if (!common) {
+      say("setup-hooks --local must run inside a repository.");
+      return 1;
+    }
+    directory = resolve(common, "github-access-broker-hooks");
+    // git reads a relative hooks path from the top of the working tree.
+    top = read(["rev-parse", "--show-toplevel"]) || process.cwd();
+  }
+  directory = directory.replace(/\\/g, "/");
+
+  const current = read(["config", `--${scope}`, "--path", "--get", "core.hooksPath"]);
+  const replacing = current !== "" && resolve(top, current) !== resolve(directory);
+  if (replacing && !args.includes("--force")) {
+    const flags = local ? "--local --force" : "--force";
+    say(
+      `core.hooksPath is already ${current}. Run setup-hooks ${flags} to replace it; its hooks will still be run.`,
+    );
     return 1;
   }
+  writeHooks(directory, scope);
+
+  const previousKey = `${CONFIG_SECTION}.${local ? "localPreviousHooksPath" : "previousHooksPath"}`;
+  const set = (key: string, value: string) =>
+    git(["config", `--${scope}`, key, value], options).status === 0;
+  // A fresh local install must not chain a path recorded by an earlier one.
+  if (local && current === "") git(["config", "--local", "--unset-all", previousKey], options);
+  // Chaining another copy of our own hooks would loop.
+  const keep = replacing && !isBrokerHooks(resolve(top, current));
+  if ((keep && !set(previousKey, current)) || !set("core.hooksPath", directory)) {
+    say(`could not write the ${scope} git config.`);
+    return 1;
+  }
+  const previous = local ? read(["config", "--local", "--get", previousKey]) : "";
+  const undo = previous
+    ? `git config --local core.hooksPath ${shellQuote(previous)}`
+    : `git config --${scope} --unset core.hooksPath`;
   process.stdout.write(
-    `Installed hooks in ${directory} and set the global core.hooksPath.\nUndo with: git config --global --unset core.hooksPath\n`,
+    `Installed hooks in ${directory} and set the ${local ? "repository's" : "global"} core.hooksPath.\nUndo with: ${undo}\n`,
   );
   return 0;
 }
@@ -673,11 +808,11 @@ export function main(args: readonly string[]): number {
   if (command === "fallback" && rest[0] && rest[1]) return fallback(rest[0], rest[1]);
   if (command === "setup") return setup(rest);
   if (command === "mode") return mode(rest);
-  if (command === "status") return status();
+  if (command === "status") return status(rest);
   if (command === "setup-hooks") return setupHooks(rest);
   if (command === "trailer") return trailer(rest[0]);
   process.stderr.write(
-    "Usage: git-credential-github-access-broker get | setup --agent <name> | mode [on|off|auto] [--global] | status | setup-hooks [--dir <dir>] [--force]\n",
+    "Usage: git-credential-github-access-broker get | setup --agent <name> | mode [on|off|auto] [--global] | status [--check] | setup-hooks [--local | --dir <dir>] [--force]\n",
   );
   return 2;
 }
