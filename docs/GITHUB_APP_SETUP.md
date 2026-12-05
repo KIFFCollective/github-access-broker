@@ -198,13 +198,13 @@ does not change `gh`, which keeps its own login.
 
 ### Who gets a bot token
 
-| Order | Condition                    | Result                                                    |
-| ----- | ---------------------------- | --------------------------------------------------------- |
-| 1     | `mode` is `off`              | Your own credentials                                      |
-| 2     | `BROKER_AGENT=<name>` is set | A token for that identity                                 |
-| 3     | An agent marker is set       | A token for `github-access-broker.agent`                  |
-| 4     | `mode` is `on`               | A token for `github-access-broker.agent`                  |
-| 5     | Otherwise                    | The helper says nothing and git asks your own helper next |
+| Order | Condition                     | Result                                                    |
+| ----- | ----------------------------- | --------------------------------------------------------- |
+| 1     | `mode` is `off`               | Your own credentials                                      |
+| 2     | `BROKER_AGENT=<name>` is set  | A token for that identity                                 |
+| 3     | An agent marker, or `mode on` | A token for the session's Orca bot, if it is mapped       |
+| 4     | An agent marker, or `mode on` | A token for `github-access-broker.agent`                  |
+| 5     | Otherwise                     | The helper says nothing and git asks your own helper next |
 
 The default markers are `CLAUDECODE=1` (Claude Code), `ORCA_AGENT_SESSION_ID` (Orca agent
 sessions) and `OPENCODE=1` (OpenCode). To use your own list, add one line per marker, as `NAME`
@@ -220,6 +220,35 @@ does not go on to your login. Each identity has its own cached session, so chang
 `BROKER_AGENT` never reuses another agent's session.
 
 Detection is a convenience, not a security boundary (see above).
+
+### One identity per Orca bot (optional)
+
+Map Orca bot names to broker identities, next to the default agent in the same file:
+
+```ini
+[github-access-broker]
+    agent = ringmaster
+[github-access-broker "Pip"]
+    agent = pip
+[github-access-broker "Ringmaster"]
+    agent = ringmaster
+```
+
+The names in quotes are the bot names from `orca bot list`, with the same capitals. Use letters,
+digits, spaces, `_`, `.` and `-`; other names are ignored.
+
+In an Orca session (`ORCA_AGENT_SESSION_ID`) the helper asks the `orca` CLI, read-only:
+
+1. `orca bot chats --bot <name> --all`: is the session one of a mapped bot's chats?
+2. If not, `orca orchestration worker-list` and `dispatch-show`: who dispatched this worker? It
+   gets that bot's identity, up to four dispatches up.
+
+The answer is cached for 10 minutes in the helper's state directory. A session of no mapped bot
+gets the default agent. So does one Orca cannot be asked about, with a warning on stderr: the
+commit then names the default bot, never you. Workers that run in a terminal instead of a chat are
+not traced to their dispatcher, and only the newest 100 worker records are searched. Map every bot, the default one too,
+so that the search stops at the nearest bot.
+`H status` shows the result on its `orca bot` line. Without a mapping, Orca is never called.
 
 ### Override and check
 
@@ -274,24 +303,57 @@ Claude Code: `~/.claude/settings.json` for every session, or a project's
 
 Add `"BROKER_AGENT": "<name>"` there to give that runtime or project its own identity.
 
-OpenCode sets variables through a plugin, not a config key. Save this as
-`~/.config/opencode/plugins/bot-identity.ts` (written against OpenCode 2.4.4's plugin types):
+OpenCode has no config key for environment variables; a plugin sets them on each shell command.
+Save this as `~/.config/opencode/plugins/bot-identity.js`:
 
-```ts
+```js
+const env = {
+  OPENCODE: "1", // OpenCode 2 sets no marker of its own outside Orca
+  GIT_AUTHOR_NAME: "acme-agents[bot]",
+  GIT_AUTHOR_EMAIL: "999+acme-agents[bot]@users.noreply.github.com",
+  GIT_COMMITTER_NAME: "acme-agents[bot]",
+  GIT_COMMITTER_EMAIL: "999+acme-agents[bot]@users.noreply.github.com",
+};
+
 export default {
   id: "bot-identity",
-  setup: async (ctx: any) => {
-    await ctx.shell.hook("create.before", (shell: { env: Record<string, string> }) => {
-      Object.assign(shell.env, {
-        GIT_AUTHOR_NAME: "acme-agents[bot]",
-        GIT_AUTHOR_EMAIL: "999+acme-agents[bot]@users.noreply.github.com",
-        GIT_COMMITTER_NAME: "acme-agents[bot]",
-        GIT_COMMITTER_EMAIL: "999+acme-agents[bot]@users.noreply.github.com",
-      });
+  async setup(ctx) {
+    await ctx.shell.hook("create.before", (shell) => {
+      Object.assign(shell.env, env);
     });
   },
 };
 ```
+
+**Bot author in one folder only.** Environment author variables apply everywhere. To limit the bot
+author to a projects folder, put `[user] name` and `email` in a file such as
+`~/.gitconfig-broker-identity` and include it from the runtime's environment instead. Claude Code,
+in `settings.json`:
+
+```json
+{
+  "env": {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "includeIf.gitdir/i:C:/projects/.path",
+    "GIT_CONFIG_VALUE_0": "C:/Users/you/.gitconfig-broker-identity"
+  }
+}
+```
+
+OpenCode: the same plugin, with the same keys as `env`:
+
+```js
+const env = {
+  OPENCODE: "1",
+  GIT_CONFIG_COUNT: "1",
+  GIT_CONFIG_KEY_0: "includeIf.gitdir/i:C:/projects/.path",
+  GIT_CONFIG_VALUE_0: "C:/Users/you/.gitconfig-broker-identity",
+};
+```
+
+Add further entries (such as a subfolder that keeps your own name) as `_1`, `_2` and raise the
+count in both runtimes. Restart OpenCode after saving the plugin. Checked with OpenCode 2.4.4:
+shell commands get the variables, and also inherit `ORCA_AGENT_SESSION_ID` from the server.
 
 ### Commit trailer (optional)
 

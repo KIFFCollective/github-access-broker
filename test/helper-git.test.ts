@@ -256,6 +256,41 @@ describe("global hooks", () => {
   });
 });
 
+describe("a new repository", () => {
+  it("runs the hooks during git init without errors", slow, () => {
+    const { home, git, cli } = machine();
+    expect(cli(["setup-hooks"]).status).toBe(0);
+    const created = git(["init", "-q", join(home, "projects", "fresh")], { env: agentEnv });
+    expect(created.status, created.stderr).toBe(0);
+    expect(created.stderr).not.toContain("not a git repository");
+  });
+});
+
+describe("Orca bot mapping with real git", () => {
+  // Answers `orca bot chats`: session "pip-chat" is Pip's.
+  const FAKE_ORCA = `
+const chats = process.argv.includes("Pip") ? [{ id: "pip-chat" }] : [];
+const result = process.argv.includes("chats") ? { chats } : { workers: [] };
+process.stdout.write(JSON.stringify({ ok: true, result }));
+`;
+
+  it("gives a mapped bot's session its own identity", slow, () => {
+    const { home, git, cli } = machine();
+    const bin = join(home, "bin");
+    writeFileSync(join(bin, "orca.mjs"), FAKE_ORCA);
+    writeFileSync(join(bin, "orca.cmd"), '@node "%~dp0orca.mjs" %*\r\n');
+    script(join(bin, "orca"), 'exec node "$(dirname "$0")/orca.mjs" "$@"');
+    git(["config", "--global", "github-access-broker.Pip.agent", "pip"]);
+
+    const fill = (id: string) =>
+      git(["credential", "fill"], { env: { ORCA_AGENT_SESSION_ID: id }, input: request }).stdout;
+    expect(fill("pip-chat")).toContain("password=ghs_pip");
+    expect(fill("another-chat")).toContain("password=ghs_ops-bot");
+    const status = cli(["status"], { env: { ORCA_AGENT_SESSION_ID: "pip-chat" } }).stdout;
+    expect(status).toContain("orca bot: Pip (agent pip)");
+  });
+});
+
 describe("per-repository hooks", () => {
   type Machine = ReturnType<typeof machine>;
   const commit = ({ git }: Machine, env: NodeJS.ProcessEnv = agentEnv) => {
