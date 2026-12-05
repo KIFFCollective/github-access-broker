@@ -45,9 +45,11 @@ agent acts as the App's bot.
 
 ## Git credential helper
 
-`helper/git-credential-github-access-broker.ts` lets plain git use the broker: inside a folder you
-choose, git asks it for a token whenever it needs one, so nothing has to be exported or
-refreshed. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
+`helper/git-credential-github-access-broker.ts` lets plain git use the broker. One include for a
+projects folder serves a person and their agents in the same clones: agent sessions get a bot
+token whenever git needs one, and everyone else falls through to their own login. It also has a
+manual override (`mode`), a `status` command and an optional hook that adds the `Agent:` commit
+trailer. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
 
 ## Skills
 
@@ -75,8 +77,12 @@ only and carry no platform verification.
 - **Shared bot face.** The default mode shares one App bot identity across logical agents. The
   agent name travels in tool output and an optional, unenforced `Agent:` commit trailer.
 - **No PAT minting.** Machine-user and fine-grained PAT flows are out of scope.
-- **No host takeover.** Unlike agentsign, this does not install global credential helpers or
-  refuse human git on the machine. The agent must apply `git_env` (or the helper snippet).
+- **No host takeover.** Unlike agentsign, this does not refuse human git on the machine.
+  Nothing is installed unless you set it up: the agent applies `git_env`, or you include the
+  credential helper for a folder, and only `setup-hooks` changes global git config.
+- **Agent detection is not a security boundary.** The helper reads environment variables to
+  tell an agent from a person. An agent that unsets them, or reads your credential store, can
+  use your login.
 - **Token visibility.** The installation token is returned to the agent so git can use it. The
   App key is what is protected, not the token.
 - **Signing.** Commit signing is not provided in v1.
@@ -108,7 +114,7 @@ app/                 the deployable Executor app (uploaded as-is; node_modules i
   migrations/        SQLite schema, applied on deploy (never edit an applied file)
   skills/            SKILL.md shipped to agents
 test/                unit tests
-helper/              git credential helper that gets tokens from the broker (plain Node)
+helper/              git credential helper and global git hook (plain Node and sh)
 scripts/             deploy and the manual end-to-end smoke test
 docs/                SPEC, DECISIONS, TODO, REFERENCES, ISSUES, roadmap, setup guide
 ```

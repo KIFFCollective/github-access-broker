@@ -53,9 +53,11 @@ Requirements: git 2.31 or later for `GIT_CONFIG_*`. If `GIT_CONFIG_COUNT` is alr
 your environment, merge the entries rather than overwriting it.
 
 If your shell does not keep exported variables between commands, apply `git_env` to each git
-command. If git already answers without any of this (the folder uses the broker's credential
-helper; `git config github-access-broker.agent` prints a name), just use git: the helper fetches
-and refreshes tokens itself.
+command. If the folder already uses the broker's credential helper
+(`git config github-access-broker.agent` prints a name), just use git: in an agent session the
+helper fetches and refreshes tokens itself. Its `status` command says which identity git would
+use and why. If git stops with a `github-access-broker:` message, report it; do not look for
+another login.
 
 ## Keep working after expiry
 
