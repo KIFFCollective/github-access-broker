@@ -109,7 +109,7 @@ host and the app's ID. `executor.json` is ignored by git. Sign in once, then dep
 npm i -g executor@beta
 cp executor.example.json executor.json   # then edit it
 executor apps login --host https://executor.example.com
-pnpm run deploy      # runs check and test, then executor apps deploy --files ./app
+pnpm run deploy      # runs pnpm check, then executor apps deploy --files ./app
 ```
 
 `app/package.json` pins `apps` to the exact version `executor apps framework` reports for the
