@@ -8,7 +8,6 @@ const run = (command, args) =>
   execFileSync(command, args, { stdio: "inherit", shell: process.platform === "win32" });
 
 run("pnpm", ["run", "check"]);
-run("pnpm", ["run", "test"]);
 run("executor", [
   "apps",
   "deploy",

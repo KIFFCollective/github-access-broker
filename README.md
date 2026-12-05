@@ -89,7 +89,7 @@ Requires Node 26 (or 24) and pnpm 12.
 
 ```sh
 pnpm install
-pnpm check       # format, lint and type check (Vite+)
+pnpm check       # format, lint, type check and tests
 pnpm typecheck   # tsc over app/, test/ (strict, NodeNext like Executor's build)
 pnpm test        # unit tests; GitHub is mocked, SQLite is node:sqlite
 ```
@@ -123,7 +123,7 @@ host and the app's ID. `executor.json` is ignored by git. Sign in once, then dep
 npm i -g executor@beta
 cp executor.example.json executor.json   # then edit it
 executor apps login --host https://executor.example.com
-pnpm run deploy      # runs check and test, then executor apps deploy --files ./app
+pnpm run deploy      # runs pnpm check, then executor apps deploy --files ./app
 ```
 
 `app/package.json` pins `apps` to the exact version `executor apps framework` reports for the
