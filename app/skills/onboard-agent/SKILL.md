@@ -127,9 +127,9 @@ Pick one with the operator:
     an OpenCode plugin), never into the person's shell.
   - **Identity per runtime (optional).** `BROKER_AGENT=<name>` in a runtime's environment picks
     another identity. Without it, detected agent sessions use the one from `setup`.
-  - **Trailer (optional).** `... setup-hooks` installs a global hook that adds
-    `Agent: <name>` in agent sessions and still runs each repository's own hooks. It changes
-    global git config, so ask the operator first.
+  - **Trailer (optional).** `... setup-hooks --local` installs a hook in one
+    repository that adds `Agent: <name>` in agent sessions and still runs that repository's own
+    hooks. Without `--local` it changes global git config, so ask the operator first.
   - **Check.** Run `... status` in a clone, once in an agent session and once in the person's own
     terminal.
 

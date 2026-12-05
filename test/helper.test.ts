@@ -3,9 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
+  checkAccess,
   fileStore,
   formatCredential,
   getSessionPackage,
+  githubRepository,
   isGitHubRequest,
   parseCredentialRequest,
   helperList,
@@ -139,7 +141,58 @@ describe("executor output", () => {
   });
 
   it("explains a call that is waiting for approval", () => {
-    expect(() => readExecuteOutput(JSON.stringify({ status: "paused" }))).toThrow(/approve/);
+    const out = JSON.stringify({ status: "paused", pending: { approvalUrl: "https://x.test/a" } });
+    expect(() => readExecuteOutput(out)).toThrow(/waiting for approval \(https:\/\/x\.test\/a\)/);
+  });
+
+  it("reports the CLI's own error and what to do, not an approval", () => {
+    const out = JSON.stringify({
+      error: { code: "NotSignedIn", status: 401, message: "Run executor login --host https://x" },
+    });
+    expect(() => readExecuteOutput(out)).toThrow(
+      /NotSignedIn\): Run executor login --host https:\/\/x\nSign in/,
+    );
+    expect(() => readExecuteOutput(out)).not.toThrow(/approval/);
+  });
+
+  it("shows stderr when there is no output, and masks tokens in unreadable output", () => {
+    expect(() => readExecuteOutput("", "executor: not found")).toThrow(/executor: not found/);
+    expect(() => readExecuteOutput("warning ghs_SECRET")).toThrow(/warning \[token\]/);
+  });
+});
+
+describe("access check", () => {
+  it("reads owner/name from github.com remotes only", () => {
+    for (const url of [
+      "https://github.com/acme/web.git",
+      "https://u:secret@github.com/acme/web",
+      "git@github.com:acme/web.git",
+      "ssh://git@github.com/acme/web.git",
+    ]) {
+      expect(githubRepository(url)).toBe("acme/web");
+    }
+    expect(githubRepository("https://gitlab.com/acme/web.git")).toBeUndefined();
+    expect(githubRepository("https://github.com.evil.test/acme/web")).toBeUndefined();
+  });
+
+  it("asks for this repository only and takes no token back", () => {
+    const calls: unknown[] = [];
+    const line = checkAccess("ops-bot", "acme/web", (...call) => {
+      calls.push(call);
+      return { permissions: { contents: "write" } };
+    });
+    expect(line).toBe("broker reachable; agent ops-bot may reach acme/web (contents:write)");
+    expect(calls).toEqual([
+      [
+        "mint_installation_token",
+        {
+          agent: "ops-bot",
+          repositories: ["acme/web"],
+          caller_note: "git credential helper check",
+        },
+        ["permissions"],
+      ],
+    ]);
   });
 });
 

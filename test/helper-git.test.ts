@@ -31,6 +31,17 @@ const value = {
   expires_at: "2099-01-01T00:00:00Z",
   identity: { author_name: "acme-agents[bot]", author_email: "bot@example.com" },
 };
+if (input.repositories) {
+  // The access check must not bring the token back out of Executor.
+  if (!program.endsWith("return { permissions: result.permissions }")) process.exit(1);
+  delete value.token;
+  value.permissions = { contents: "write" };
+}
+if (process.env.FAKE_NOT_SIGNED_IN) {
+  const error = { code: "NotSignedIn", status: 401, message: "Run executor login" };
+  process.stdout.write(JSON.stringify({ error }));
+  process.exit(1);
+}
 const execution = process.env.FAKE_BROKER_DOWN
   ? { ok: false, error: { message: "broker is down" } }
   : { ok: true, value };
@@ -148,6 +159,29 @@ describe("one setup for a person and their agents", () => {
     expect(readLog()).toBe("");
   });
 
+  it("checks access to the current repository on request, without tokens", slow, () => {
+    const { git, cli } = machine();
+    const check = (env: NodeJS.ProcessEnv = {}) =>
+      cli(["status", "--check"], { env: { ...agentEnv, ...env } });
+
+    expect(check().stdout).toContain("check: failed: no github.com push remote");
+    git(["remote", "add", "origin", "git@github.com:acme/web.git"]);
+    const passed = check();
+    expect(passed.status, passed.stdout).toBe(0);
+    expect(passed.stdout).toContain("agent ops-bot may reach acme/web (contents:write)");
+    expect(passed.stdout).not.toMatch(/ghs_|gs_/);
+
+    const refused = check({ FAKE_BROKER_DOWN: "1" });
+    expect(refused.status).toBe(1);
+    expect(refused.stdout).toContain("check: failed (agent ops-bot, acme/web): broker is down");
+    expect(check({ FAKE_NOT_SIGNED_IN: "1" }).stdout).toContain("Run executor login");
+    const fill = git(["credential", "fill"], {
+      env: { ...agentEnv, FAKE_NOT_SIGNED_IN: "1" },
+      input: request,
+    });
+    expect(fill.stderr).toContain("The executor CLI failed (NotSignedIn): Run executor login");
+  });
+
   it("never lets the person's helper store or erase a bot token", slow, () => {
     const { git, readLog } = machine();
     const credential = (password: string) =>
@@ -219,5 +253,74 @@ describe("global hooks", () => {
     expect(cli(["setup-hooks"]).status).toBe(0); // Running it again keeps the chain.
     git(["commit", "-q", "--allow-empty", "-m", "chained"]);
     expect(git(["log", "-1", "--format=%B"]).stdout).toContain("Old-Hook: ran");
+  });
+});
+
+describe("per-repository hooks", () => {
+  type Machine = ReturnType<typeof machine>;
+  const commit = ({ git }: Machine, env: NodeJS.ProcessEnv = agentEnv) => {
+    const result = git(["commit", "-q", "--allow-empty", "-m", "work"], { env });
+    expect(result.status, result.stderr).toBe(0);
+    return git(["log", "-1", "--format=%B"]).stdout;
+  };
+  const count = (text: string, part: string) => text.split(part).length - 1;
+
+  it("adds the trailer in this repository only and keeps its hooks", slow, () => {
+    const box = machine();
+    const { repo, git, cli } = box;
+    script(join(repo, ".git", "hooks", "commit-msg"), 'echo "Repo-Hook: ran" >> "$1"');
+
+    const installed = cli(["setup-hooks", "--local"]);
+    expect(installed.status, installed.stderr).toBe(0);
+    expect(installed.stdout).toContain("git config --local --unset core.hooksPath");
+    expect(git(["config", "--global", "core.hooksPath"]).stdout).toBe("");
+    expect(cli(["setup-hooks", "--local"]).status).toBe(0);
+
+    const message = commit(box);
+    expect(message).toContain("Agent: ops-bot");
+    expect(count(message, "Repo-Hook: ran")).toBe(1);
+    expect(commit(box, {})).not.toContain("Agent:");
+  });
+
+  it("replaces a husky path only with --force, then chains it", slow, () => {
+    const box = machine();
+    const { repo, git, cli } = box;
+    mkdirSync(join(repo, ".husky"));
+    script(join(repo, ".husky", "commit-msg"), 'echo "Husky-Hook: ran" >> "$1"');
+    git(["config", "core.hooksPath", ".husky"]);
+
+    expect(cli(["setup-hooks", "--local"]).status).toBe(1);
+    const forced = cli(["setup-hooks", "--local", "--force"]);
+    expect(forced.stdout).toContain("git config --local core.hooksPath '.husky'");
+    expect(cli(["setup-hooks", "--local"]).status).toBe(0);
+    const message = commit(box);
+    expect(message).toContain("Agent: ops-bot");
+    expect(count(message, "Husky-Hook: ran")).toBe(1);
+  });
+
+  it("does not loop with the global hooks installed as well", slow, () => {
+    const box = machine();
+    const { home, repo, git, cli } = box;
+    const old = join(home, "old-hooks");
+    mkdirSync(old);
+    script(join(old, "commit-msg"), 'echo "Old-Hook: ran" >> "$1"');
+    git(["config", "--global", "core.hooksPath", slashes(old)]);
+    expect(cli(["setup-hooks", "--force"]).status).toBe(0);
+    expect(cli(["setup-hooks", "--local"]).status).toBe(0);
+    script(join(repo, ".git", "hooks", "commit-msg"), 'echo "Repo-Hook: ran" >> "$1"');
+
+    // git runs the local hooks, or the global ones when a runtime overrides core.hooksPath.
+    const override = {
+      ...agentEnv,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "core.hooksPath",
+      GIT_CONFIG_VALUE_0: git(["config", "--global", "core.hooksPath"]).stdout.trim(),
+    };
+    for (const env of [agentEnv, override]) {
+      const message = commit(box, env);
+      expect(count(message, "Agent: ops-bot")).toBe(1);
+      expect(count(message, "Old-Hook: ran")).toBe(1);
+      expect(message).not.toContain("Repo-Hook");
+    }
   });
 });

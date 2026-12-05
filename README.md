@@ -48,8 +48,9 @@ agent acts as the App's bot.
 `helper/git-credential-github-access-broker.ts` lets plain git use the broker. One include for a
 projects folder serves a person and their agents in the same clones: agent sessions get a bot
 token whenever git needs one, and everyone else falls through to their own login. It also has a
-manual override (`mode`), a `status` command and an optional hook that adds the `Agent:` commit
-trailer. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
+manual override (`mode`), a `status` command (`--check` also asks the broker whether the agent may
+reach the current repository) and an optional hook, per repository or global, that adds the
+`Agent:` commit trailer. See "Switch a machine over" in [docs/GITHUB_APP_SETUP.md](docs/GITHUB_APP_SETUP.md).
 
 ## Skills
 
@@ -79,7 +80,8 @@ only and carry no platform verification.
 - **No PAT minting.** Machine-user and fine-grained PAT flows are out of scope.
 - **No host takeover.** Unlike agentsign, this does not refuse human git on the machine.
   Nothing is installed unless you set it up: the agent applies `git_env`, or you include the
-  credential helper for a folder, and only `setup-hooks` changes global git config.
+  credential helper for a folder, and only `setup-hooks` without `--local` changes global git
+  config.
 - **Agent detection is not a security boundary.** The helper reads environment variables to
   tell an agent from a person. An agent that unsets them, or reads your credential store, can
   use your login.
