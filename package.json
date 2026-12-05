@@ -14,7 +14,7 @@
   },
   "type": "module",
   "scripts": {
-    "check": "vp check",
+    "check": "vp check && tsc --noEmit --pretty false -p tsconfig.json && vp test run --reporter=dot",
     "fix": "vp check --fix",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vp test run",
