@@ -158,24 +158,163 @@ broker; the `onboard-agent` skill walks an agent and an operator through either:
 - **Per agent session.** The agent exports `git_env` from `prepare_git_session`. For that shell
   it overrides saved credentials (keychain, Git Credential Manager), `gh`'s login and the commit
   identity, and sends `git@github.com:` remotes over HTTPS. Your own shells are unchanged.
-- **Per folder, with the credential helper.** From a checkout of this repository, run
-  `node helper/git-credential-github-access-broker.ts setup --agent <name> > ~/.gitconfig-<name>`
-  and include the file for the agent's folder only:
+- **A projects folder, with the credential helper (section 12).** One setup for you and your
+  agents in the same clones.
 
-  ```ini
-  [includeIf "gitdir:~/agents/<name>/"]
-      path = ~/.gitconfig-<name>
-  ```
+Neither way removes your personal credentials. An agent can still use them if it goes around
+these paths. For a hard boundary, run agents as a separate OS user or in a container that has no
+personal GitHub login.
 
-  Git in that folder then asks the broker for a token whenever it needs one (no exports, no
-  expiry handling), commits as the App bot and uses HTTPS for SSH remotes. It needs Node 24+,
-  git 2.41+ and an Executor CLI sign-in on the machine. The helper stores only the session ID
-  (under `%LOCALAPPDATA%github-access-broker` or `~/.local/state/github-access-broker`), never
-  the token; each git command that talks to GitHub mints a fresh token.
+## 12. One setup for a person and their agents
 
-Neither way removes your personal credentials. An agent that runs git outside these paths can
-still use them. For a hard boundary, run agents as a separate OS user or in a container that has
-no personal GitHub login.
+Inside one projects folder, agent sessions get the App bot's tokens and you keep your own login
+and name. It needs Node 24+, git 2.41+ and an Executor CLI sign-in that can call the broker. Keep
+a checkout of this repository: git runs the helper from it.
+
+### Turn it on
+
+```sh
+node helper/git-credential-github-access-broker.ts setup --agent <name> > ~/.gitconfig-<name>
+```
+
+Add one include at the **end** of `~/.gitconfig`, after your own credential settings:
+
+```ini
+[includeIf "gitdir:~/projects/"]
+    path = ~/.gitconfig-<name>
+```
+
+Keep the trailing slash: it covers every clone below the folder. A worktree counts by where its
+repository's `.git` directory is, not where the worktree is.
+
+`setup` finds your own credential helper (for example Git Credential Manager) in your current
+config and lists it after the broker, so git falls through to it. It calls your helper through
+`fallback`, which stops git from saving a bot token over your login. Use `--fallback <helper>`
+to name it yourself. Run `setup` again if you change your helper.
+
+The file also sends `git@github.com:` remotes over HTTPS, so that an agent never uses your SSH
+key. This applies to you too in that folder: you sign in with your HTTPS credential helper. It
+does not change `gh`, which keeps its own login.
+
+### Who gets a bot token
+
+| Order | Condition                    | Result                                                    |
+| ----- | ---------------------------- | --------------------------------------------------------- |
+| 1     | `mode` is `off`              | Your own credentials                                      |
+| 2     | `BROKER_AGENT=<name>` is set | A token for that identity                                 |
+| 3     | An agent marker is set       | A token for `github-access-broker.agent`                  |
+| 4     | `mode` is `on`               | A token for `github-access-broker.agent`                  |
+| 5     | Otherwise                    | The helper says nothing and git asks your own helper next |
+
+The default markers are `CLAUDECODE=1` (Claude Code), `ORCA_AGENT_SESSION_ID` (Orca agent
+sessions) and `OPENCODE=1` (OpenCode). To use your own list, add one line per marker, as `NAME`
+or `NAME=value`. The list replaces the defaults:
+
+```sh
+git config --global --add github-access-broker.marker CLAUDECODE=1
+git config --global --add github-access-broker.marker MY_AGENT
+```
+
+In an agent session, if the broker call fails or no agent is named, git stops with the reason. It
+does not go on to your login. Each identity has its own cached session, so changing
+`BROKER_AGENT` never reuses another agent's session.
+
+Detection is a convenience, not a security boundary (see above).
+
+### Override and check
+
+With `H` standing for `node <checkout>/helper/git-credential-github-access-broker.ts`:
+
+```sh
+H mode              # show the mode: auto (default), on or off
+H mode on           # this repository: always use the broker
+H mode off --global # everywhere: never use the broker
+H mode auto         # back to detection
+H status            # which identity git would use here, and why (no secrets)
+```
+
+The mode is stored as `github-access-broker.mode`.
+
+### Commit author
+
+The helper only handles credentials. Who a commit is from is set by environment variables, so
+give them to the agent runtime and leave your own shell alone. `setup` prints the values for your
+App. The email is `<bot user id>+<app slug>[bot]@users.noreply.github.com`.
+
+Claude Code: `~/.claude/settings.json` for every session, or a project's
+`.claude/settings.local.json`:
+
+```json
+{
+  "env": {
+    "GIT_AUTHOR_NAME": "acme-agents[bot]",
+    "GIT_AUTHOR_EMAIL": "999+acme-agents[bot]@users.noreply.github.com",
+    "GIT_COMMITTER_NAME": "acme-agents[bot]",
+    "GIT_COMMITTER_EMAIL": "999+acme-agents[bot]@users.noreply.github.com"
+  }
+}
+```
+
+Add `"BROKER_AGENT": "<name>"` there to give that runtime or project its own identity.
+
+OpenCode sets variables through a plugin, not a config key. Save this as
+`~/.config/opencode/plugins/bot-identity.ts` (written against OpenCode 2.4.4's plugin types):
+
+```ts
+export default {
+  id: "bot-identity",
+  setup: async (ctx: any) => {
+    await ctx.shell.hook("create.before", (shell: { env: Record<string, string> }) => {
+      Object.assign(shell.env, {
+        GIT_AUTHOR_NAME: "acme-agents[bot]",
+        GIT_AUTHOR_EMAIL: "999+acme-agents[bot]@users.noreply.github.com",
+        GIT_COMMITTER_NAME: "acme-agents[bot]",
+        GIT_COMMITTER_EMAIL: "999+acme-agents[bot]@users.noreply.github.com",
+      });
+    });
+  },
+};
+```
+
+### Commit trailer (optional)
+
+```sh
+H setup-hooks
+```
+
+This writes hook scripts to the helper's state directory and sets the **global**
+`core.hooksPath`. In an agent session the `commit-msg` hook adds `Agent: <name>` if the message
+has no `Agent:` trailer. Other trailers, such as `Co-Authored-By:`, are left alone.
+
+A global `core.hooksPath` would normally hide each repository's own hooks, so every installed
+hook then runs the one git would have run: the repository's `core.hooksPath` if it has one, else
+the global hooks path you had before (`setup-hooks --force` records it), else `.git/hooks`.
+Arguments, input and exit status pass through. The exception is `push-to-checkout`, which is not
+installed because its presence alone changes what git does.
+
+A repository that sets its own `core.hooksPath`, as husky does, overrides the global one: its
+hooks run as before but no trailer is added. To add it there too, set the path from the agent
+runtime's environment, which beats repository config. For Claude Code, add to the `env` above
+(use the directory `setup-hooks` printed):
+
+```json
+{
+  "GIT_CONFIG_COUNT": "1",
+  "GIT_CONFIG_KEY_0": "core.hooksPath",
+  "GIT_CONFIG_VALUE_0": "<hooks directory>"
+}
+```
+
+Do not combine this with exporting `git_env`, which uses the same `GIT_CONFIG_*` variables.
+
+Undo with `git config --global --unset core.hooksPath` (and set your previous path again if you
+had one). Run `setup-hooks` again after moving the checkout.
+
+### Moving from an earlier setup
+
+Earlier setup files gave everyone in the folder the bot's token and name. Run `setup` again to
+get the new file. If something that is not detected as an agent relied on the old behaviour, set
+`H mode on` in that repository or add a marker for it.
 
 ## Remove an agent
 

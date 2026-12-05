@@ -105,24 +105,37 @@ Pick one with the operator:
   `prepare_git_session`. `git_env` overrides saved personal credentials and the commit identity,
   and sends `git@github.com:` remotes over HTTPS, for that shell only. If the runtime starts a new
   shell for every command, the agent must apply `git_env` to each git command.
-- **A folder of clones on a machine (the credential helper).** Git asks the broker for a token
-  whenever it needs one, so nothing has to be exported. The operator runs, from a checkout of
-  the broker's repository:
+- **A projects folder on a person's machine (the credential helper).** One setup serves the
+  person and their agents in the same clones: agent sessions get the bot's token, the person keeps
+  their own login and name. The operator runs, from a checkout of the broker's repository:
 
   ```sh
   node helper/git-credential-github-access-broker.ts setup --agent docs-agent > ~/.gitconfig-docs-agent
   ```
 
-  and includes that file only for the folder the agent works in, in `~/.gitconfig`:
+  and adds one include at the end of `~/.gitconfig`:
 
   ```ini
-  [includeIf "gitdir:~/agents/docs/"]
+  [includeIf "gitdir:~/projects/"]
       path = ~/.gitconfig-docs-agent
   ```
 
-  Inside that folder git uses the agent's tokens, the bot identity and HTTPS for SSH remotes;
-  everywhere else it keeps the operator's own credentials. It needs Node 24+, git 2.41+ for
-  token expiry, and an Executor CLI sign-in on that machine that can call the broker.
+  Then:
+
+  - **Author.** The helper does not set it. Put the `GIT_AUTHOR_*` and `GIT_COMMITTER_*` values
+    that `setup` prints into the agent runtime's settings (Claude Code `settings.json` `env`, or
+    an OpenCode plugin), never into the person's shell.
+  - **Identity per runtime (optional).** `BROKER_AGENT=<name>` in a runtime's environment picks
+    another identity. Without it, detected agent sessions use the one from `setup`.
+  - **Trailer (optional).** `... setup-hooks` installs a global hook that adds
+    `Agent: <name>` in agent sessions and still runs each repository's own hooks. It changes
+    global git config, so ask the operator first.
+  - **Check.** Run `... status` in a clone, once in an agent session and once in the person's own
+    terminal.
+
+  It needs Node 24+, git 2.41+ and an Executor CLI sign-in that can call the broker. Section 12 of
+  the setup guide has the exact snippets, the markers and the limits. Tell the operator that
+  detection is a convenience, not a security boundary.
 
 Either way, the agent's Executor connection should reach only `prepare_git_session`,
 `refresh_git_session`, `mint_installation_token`, `get_agent_identity` and

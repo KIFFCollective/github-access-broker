@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
@@ -9,9 +8,12 @@ import {
   getSessionPackage,
   isGitHubRequest,
   parseCredentialRequest,
+  helperList,
   readConfig,
   readExecuteOutput,
-  setupFragment,
+  resolveSession,
+  statusReport,
+  type ConfigReader,
   type RunTool,
   type SessionStore,
 } from "../helper/git-credential-github-access-broker.js";
@@ -141,15 +143,75 @@ describe("executor output", () => {
   });
 });
 
+function configOf(values: Record<string, string | string[]>): ConfigReader {
+  const all = (key: string) => [values[`github-access-broker.${key}`] ?? []].flat();
+  return {
+    get: (key) => all(key.replace("github-access-broker.", ""))[0],
+    getAll: (key) => all(key.replace("github-access-broker.", "")),
+  };
+}
+
+describe("whose credentials", () => {
+  const config = configOf({ "github-access-broker.agent": "ops-bot" });
+
+  it("leaves a person alone", () => {
+    expect(resolveSession({}, config).use).toBe("own");
+    expect(resolveSession({ CLAUDECODE: "0" }, config).use).toBe("own");
+    expect(resolveSession({}, configOf({})).use).toBe("own");
+  });
+
+  it.each([
+    [{ CLAUDECODE: "1" }, "CLAUDECODE=1"],
+    [{ ORCA_AGENT_SESSION_ID: "abc" }, "ORCA_AGENT_SESSION_ID"],
+    [{ OPENCODE: "1" }, "OPENCODE=1"],
+  ])("gives the default agent to %o", (env, marker) => {
+    expect(resolveSession(env, config)).toEqual({
+      mode: "auto",
+      use: "broker",
+      agent: "ops-bot",
+      why: `agent marker ${marker} matched`,
+    });
+  });
+
+  it("lets BROKER_AGENT pick the identity, with or without a marker", () => {
+    expect(resolveSession({ BROKER_AGENT: "docs-agent" }, config).agent).toBe("docs-agent");
+    expect(resolveSession({ BROKER_AGENT: "docs-agent", CLAUDECODE: "1" }, config).agent).toBe(
+      "docs-agent",
+    );
+  });
+
+  it("replaces the default markers with the configured ones", () => {
+    const custom = configOf({
+      "github-access-broker.agent": "ops-bot",
+      "github-access-broker.marker": ["MY_AGENT"],
+    });
+    expect(resolveSession({ MY_AGENT: "x" }, custom).use).toBe("broker");
+    expect(resolveSession({ CLAUDECODE: "1" }, custom).use).toBe("own");
+  });
+
+  it("follows the mode override", () => {
+    const on = configOf({
+      "github-access-broker.agent": "ops-bot",
+      "github-access-broker.mode": "on",
+    });
+    const off = configOf({ "github-access-broker.mode": "off" });
+    expect(resolveSession({}, on).use).toBe("broker");
+    expect(resolveSession({ CLAUDECODE: "1", BROKER_AGENT: "docs-agent" }, off).use).toBe("own");
+  });
+
+  it("refuses, rather than falling through, when an agent has no usable name", () => {
+    expect(resolveSession({ CLAUDECODE: "1" }, configOf({})).use).toBe("refuse");
+    expect(resolveSession({ BROKER_AGENT: "Ops Bot" }, config).use).toBe("refuse");
+  });
+});
+
 describe("config and state", () => {
-  it("reads the agent, slug and host from git config", () => {
-    const values: Record<string, string> = { "github-access-broker.agent": "ops-bot" };
-    expect(readConfig((key) => values[key])).toEqual({
+  it("reads the slug and host from git config", () => {
+    expect(readConfig("ops-bot", configOf({}))).toEqual({
       agent: "ops-bot",
       slug: "github-access-broker",
       host: undefined,
     });
-    expect(readConfig(() => undefined)).toBeUndefined();
   });
 
   it("stores the session ID per agent and never the token", () => {
@@ -159,43 +221,55 @@ describe("config and state", () => {
     store.write("frontend-agent", "gs_1");
     expect(fileStore(dir).read("frontend-agent")).toBe("gs_1");
   });
+
+  it("never reuses another agent's session when BROKER_AGENT changes", () => {
+    const store = fileStore(mkdtempSync(join(tmpdir(), "broker-state-")));
+    const { run, calls } = fakeBroker({
+      prepare_git_session: ({ agent }) => pkg(`gs_${String(agent)}`, `ghs_${String(agent)}`),
+      refresh_git_session: ({ session_id }) =>
+        pkg(String(session_id), `ghs_${String(session_id).slice(3)}`),
+    });
+    for (const agent of ["agent-a", "agent-b", "agent-a", "agent-b"]) {
+      expect(getSessionPackage({ ...config, agent }, run, store).token).toBe(`ghs_${agent}`);
+    }
+    expect(calls.map((c) => c.input["session_id"] ?? c.input["agent"])).toEqual([
+      "agent-a",
+      "agent-b",
+      "gs_agent-a",
+      "gs_agent-b",
+    ]);
+    // Names that could be mangled into the same file are refused outright.
+    expect(() => store.read("agent_a")).toThrow(/Invalid agent name/);
+  });
 });
 
-describe("setup fragment with real git", () => {
-  it("replaces a personal helper for github.com, rewrites SSH and sets the bot identity", () => {
-    const home = mkdtempSync(join(tmpdir(), "broker-setup-"));
-    const fakeHelper = join(home, "fake helper.mjs");
-    writeFileSync(
-      fakeHelper,
-      'process.stdout.write("username=x-access-token\\npassword=ghs_FROM_BROKER\\n");\n',
-    );
-    const fragment = setupFragment({
-      agent: "frontend-agent",
-      helperPath: fakeHelper,
-      authorName: "acme-agents[bot]",
-      authorEmail: "999+acme-agents[bot]@users.noreply.github.com",
-    }); // the fake helper path has a space in it
-    // A personal helper configured first, as a keychain or Git Credential Manager would be.
-    writeFileSync(
-      join(home, ".gitconfig"),
-      `[credential]\n\thelper = "!f() { echo username=me; echo password=PERSONAL; }; f"\n${fragment}`,
-    );
-    const env = {
-      PATH: process.env["PATH"],
-      HOME: home,
-      USERPROFILE: home,
-      GIT_CONFIG_NOSYSTEM: "1",
-    };
-    const git = (args: string[], input?: string) =>
-      execFileSync("git", args, { env, encoding: "utf8", ...(input ? { input } : {}) }).trim();
+describe("the person's helpers and status", () => {
+  it("lists the helpers git would use, honouring resets", () => {
+    const output = [
+      "credential.helper\nmanager",
+      "credential.https://dev.azure.com.helper\nother",
+      "credential.https://github.com.helper\n",
+      "credential.https://github.com.helper\n!gh auth git-credential",
+      "",
+    ].join("\0");
+    expect(helperList(output)).toEqual(["!gh auth git-credential"]);
+  });
 
-    expect(git(["credential", "fill"], "protocol=https\nhost=github.com\n\n")).toContain(
-      "password=ghs_FROM_BROKER",
+  it("says which credentials git would use without echoing shell helpers", () => {
+    const helpers = [
+      '!node "/x/git-credential-github-access-broker.ts"',
+      `!node "/x/git-credential-github-access-broker.ts" fallback '!echo password=SECRET'`,
+    ];
+    const report = statusReport(
+      { mode: "auto", use: "own", why: "not an agent session" },
+      helpers,
+      false,
+      "A <a@example.com>",
     );
-    expect(git(["ls-remote", "--get-url", "git@github.com:acme/web.git"])).toBe(
-      "https://github.com/acme/web.git",
+    expect(report).toContain("github.com credentials: your own credentials (a shell command)");
+    expect(report).not.toContain("SECRET");
+    expect(statusReport({ mode: "auto", use: "own", why: "" }, ["manager"], false, "")).toContain(
+      "not set up for this directory",
     );
-    expect(git(["config", "user.name"])).toBe("acme-agents[bot]");
-    expect(git(["config", "github-access-broker.agent"])).toBe("frontend-agent");
   });
 });
