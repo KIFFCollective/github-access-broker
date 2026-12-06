@@ -256,6 +256,66 @@ describe("global hooks", () => {
   });
 });
 
+describe("Git LFS through the global hooks", () => {
+  /** A repository with a bare remote, and a stub git-lfs that logs its calls and their stdin. */
+  function lfsMachine() {
+    const m = machine();
+    const log = join(m.home, "lfs.log");
+    script(
+      join(m.home, "bin", "git-lfs"),
+      `{ echo "lfs $*"; cat; } >> "${slashes(log)}"; exit \${FAKE_LFS_EXIT:-0}`,
+    );
+    expect(m.cli(["setup-hooks"]).status).toBe(0);
+    const remote = join(m.home, "remote.git");
+    expect(m.git(["init", "-q", "--bare", remote]).status).toBe(0);
+    m.git(["remote", "add", "origin", slashes(remote)]);
+    const readLfs = () => (existsSync(log) ? readFileSync(log, "utf8") : "");
+    const commit = (message: string) =>
+      expect(m.git(["commit", "-q", "--allow-empty", "-m", message]).status).toBe(0);
+    const push = (env: NodeJS.ProcessEnv = {}) =>
+      m.git(["push", "-q", "origin", "HEAD:refs/heads/main"], { env });
+    return { ...m, readLfs, commit, push };
+  }
+
+  it("runs git-lfs's hooks with the pushed refs, after the repository's own", slow, () => {
+    const { repo, git, readLfs, commit, push } = lfsMachine();
+    writeFileSync(join(repo, ".gitattributes"), "*.bin filter=lfs diff=lfs merge=lfs -text\n");
+    script(join(repo, ".git", "hooks", "pre-push"), 'cat > ../repo-pre-push.log; echo "repo $*"');
+    git(["add", ".gitattributes"]);
+    commit("track");
+    expect(readLfs()).toBe("lfs post-commit\n");
+
+    const pushed = push();
+    expect(pushed.status, pushed.stderr).toBe(0);
+    const head = git(["rev-parse", "HEAD"]).stdout.trim();
+    const refs = `HEAD ${head} refs/heads/main ${"0".repeat(40)}\n`;
+    expect(readLfs()).toMatch(new RegExp(`lfs pre-push origin .*remote\\.git\n${refs}$`));
+    expect(readFileSync(join(repo, "..", "repo-pre-push.log"), "utf8")).toBe(refs);
+
+    // A failing git-lfs fails the push, and so does a failing repository hook before it.
+    commit("two");
+    expect(push({ FAKE_LFS_EXIT: "1" }).status).not.toBe(0);
+    script(join(repo, ".git", "hooks", "pre-push"), "exit 3");
+    const before = readLfs();
+    expect(push().status).not.toBe(0);
+    expect(readLfs()).toBe(before);
+  });
+
+  it("leaves repositories without LFS alone, and does not run git-lfs twice", slow, () => {
+    const { repo, readLfs, commit, push } = lfsMachine();
+    commit("plain");
+    expect(push().status).toBe(0);
+    expect(readLfs()).toBe("");
+
+    // A hook from `git lfs install` already calls it; the lfs folder marks an LFS repository.
+    mkdirSync(join(repo, ".git", "lfs"));
+    script(join(repo, ".git", "hooks", "pre-push"), 'git lfs pre-push "$@"');
+    commit("again");
+    expect(push().status).toBe(0);
+    expect(readLfs().match(/lfs pre-push/g)).toHaveLength(1);
+  });
+});
+
 describe("a new repository", () => {
   it("runs the hooks during git init without errors", slow, () => {
     const { home, git, cli } = machine();
