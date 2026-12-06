@@ -382,6 +382,17 @@ the global hooks path you had before (`setup-hooks --force` records it), else `.
 Arguments, input and exit status pass through. The exception is `push-to-checkout`, which is not
 installed because its presence alone changes what git does.
 
+**Git LFS.** `git lfs install` puts its hooks in `core.hooksPath`, which is now the broker's folder,
+so it cannot install them, and without its `pre-push` hook a push succeeds but uploads no LFS
+objects. The broker's `pre-push`, `post-checkout`, `post-commit` and `post-merge` hooks therefore
+run `git lfs <hook>` themselves, after the repository's own hook, when the repository uses LFS (it
+has a `lfs` folder in its git directory or `filter=lfs` in its top-level `.gitattributes`).
+`pre-push` gets the same refs on stdin, and a failure in either hook fails the push. If git-lfs is
+not on `PATH` in such a repository, `pre-push` refuses the push rather than leave the objects
+behind. A repository hook that already calls `git lfs` (written by `git lfs install` before the
+broker hooks) is left to do it alone. Use `git lfs install --skip-repo` from now on: it sets the
+filters without trying to write hooks.
+
 A repository that sets its own `core.hooksPath`, as husky does, overrides the global one: its
 hooks run as before but no trailer is added. To add it there too, set the path from the agent
 runtime's environment, which beats repository config (or use `setup-hooks --local --force`
@@ -399,7 +410,9 @@ there). For Claude Code, add to the `env` above
 Do not combine this with exporting `git_env`, which uses the same `GIT_CONFIG_*` variables.
 
 Undo with `git config --global --unset core.hooksPath` (and set your previous path again if you
-had one). Run `setup-hooks` again after moving the checkout.
+had one). The installed hooks are copies, so run `setup-hooks` again (no `--force` needed for
+the same folder) after moving the checkout or updating it to a version that changes
+`helper/git-hook.sh`: it rewrites every hook in the folder.
 
 ### Moving from an earlier setup
 
