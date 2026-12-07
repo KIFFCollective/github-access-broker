@@ -179,8 +179,8 @@ importers:
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.3)
       apps:
-        specifier: 0.0.1-beta.148
-        version: 0.0.1-beta.148(react@19.3.1)
+        specifier: 0.0.1-beta.150
+        version: 0.0.1-beta.150(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -197,8 +197,8 @@ importers:
   app:
     dependencies:
       apps:
-        specifier: 0.0.1-beta.148
-        version: 0.0.1-beta.148(react@19.3.1)
+        specifier: 0.0.1-beta.150
+        version: 0.0.1-beta.150(react@19.3.1)
       react:
         specifier: 19.3.1
         version: 19.3.1
@@ -1001,8 +1001,8 @@ packages:
     resolution: {integrity: sha512-Cxwpt2SfTzTtXcfOlzGEee8O+c+MmUgGrNiBcXnuWxuFJHe6a5Hz7qwhwe5OgaSYI0IJvkLqWX1ASG+cJOkEiA==}
     engines: {node: '>=10'}
 
-  apps@0.0.1-beta.148:
-    resolution: {integrity: sha512-i+XWM/JbOpNSP2dyHdgOr9sPi6gDiRbDtjHyKt2+Hrfij+OBohBK8LbWEw9ycQ2llqoGMYOzf71+7MxAV/8MQA==}
+  apps@0.0.1-beta.150:
+    resolution: {integrity: sha512-vG+YD5UsPhAkSQke7C0AwRCzld42GpVnYHxz2wR12eaXqI6eB71IVyCesCUITdA4t0TfW6VDPugN+6hP2rVzGw==}
     peerDependencies:
       '@modelcontextprotocol/sdk': ^1.31.0
       graphql: ^16.11.0
@@ -1883,7 +1883,7 @@ snapshots:
 
   ansi-styles@5.2.0: {}
 
-  apps@0.0.1-beta.148(react@19.3.1):
+  apps@0.0.1-beta.150(react@19.3.1):
     dependencies:
       '@cloudflare/workers-types': 5.20260729.1
       effect: 4.1.4
