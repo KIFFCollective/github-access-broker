@@ -7,6 +7,10 @@ updates:
       day: "monday"
       time: "06:00"
     open-pull-requests-limit: 5
+    # apps must match the framework version the Executor host runs, which scripts/deploy.mjs
+    # checks. Bump it by hand, in package.json and app/package.json, when the host moves.
+    ignore:
+      - dependency-name: "apps"
     groups:
       minor-and-patch:
         patterns: ["*"]

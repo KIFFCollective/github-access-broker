@@ -4,7 +4,7 @@
   "description": "Short-lived GitHub App tokens and commit identity for AI agents.",
   "type": "module",
   "dependencies": {
-    "apps": "0.0.1-beta.150",
+    "apps": "0.0.1-beta.148",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
