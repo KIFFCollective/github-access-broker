@@ -4,8 +4,4 @@ packages:
   - app
 
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
-
-peerDependencyRules: # the vite override is intended, so do not warn about it
-  allowedVersions:
-    vite: 8.3.8001
+  vite: npm:@voidzero-dev/vite-plus-core@^8.4.0
