@@ -1,17 +1,10 @@
 /** The helper and hooks driven by real git, with a throwaway HOME and a fake `executor` CLI. */
 import { spawnSync } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
+import { tempDir } from "./helpers/temp.js";
 
 const helper = fileURLToPath(
   new URL("../helper/git-credential-github-access-broker.ts", import.meta.url),
@@ -57,7 +50,7 @@ const slashes = (path: string) => path.replace(/\\/g, "/");
 
 /** A person with their own credential helper, a projects folder and one repository in it. */
 function machine() {
-  const home = mkdtempSync(join(tmpdir(), "broker home-"));
+  const home = tempDir("broker home-");
   const bin = join(home, "bin");
   mkdirSync(bin);
   writeFileSync(join(bin, "fake.mjs"), FAKE_EXECUTOR);
