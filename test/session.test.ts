@@ -1,7 +1,4 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import type { AgentIdentity } from "../app/services/identities.js";
 import {
@@ -10,6 +7,7 @@ import {
   gitEnv,
   suggestedTrailer,
 } from "../app/services/session.js";
+import { tempDir } from "./helpers/temp.js";
 
 const bot = { login: "acme-agents[bot]", userId: 999 };
 
@@ -81,7 +79,7 @@ describe("commit identity", () => {
 describe("git_env credential helper", () => {
   it("makes git answer credential requests for github.com from $GH_TOKEN, writing no config", () => {
     const env = gitEnv("ghs_TESTTOKEN", commitIdentity(identity(), bot, true));
-    const home = mkdtempSync(join(tmpdir(), "broker-git-"));
+    const home = tempDir("broker-git-");
     const output = execFileSync("git", ["credential", "fill"], {
       input: "protocol=https\nhost=github.com\npath=acme/web.git\n\n",
       env: {
@@ -99,7 +97,7 @@ describe("git_env credential helper", () => {
 
   it("sends SSH remotes over HTTPS in this environment only", () => {
     const env = gitEnv("ghs_TESTTOKEN", commitIdentity(identity(), bot, true));
-    const home = mkdtempSync(join(tmpdir(), "broker-git-"));
+    const home = tempDir("broker-git-");
     const run = (url: string) =>
       execFileSync("git", ["ls-remote", "--get-url", url], {
         env: {

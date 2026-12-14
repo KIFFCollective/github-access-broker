@@ -1,6 +1,3 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import {
   cachedBotFinder,
@@ -23,6 +20,7 @@ import {
   type RunTool,
   type SessionStore,
 } from "../helper/git-credential-github-access-broker.js";
+import { tempDir } from "./helpers/temp.js";
 
 const config = { agent: "frontend-agent", slug: "github-access-broker", host: undefined };
 
@@ -272,7 +270,7 @@ describe("config and state", () => {
   });
 
   it("stores the session ID per agent and never the token", () => {
-    const dir = mkdtempSync(join(tmpdir(), "broker-state-"));
+    const dir = tempDir("broker-state-");
     const store = fileStore(dir);
     expect(store.read("frontend-agent")).toBeUndefined();
     store.write("frontend-agent", "gs_1");
@@ -280,7 +278,7 @@ describe("config and state", () => {
   });
 
   it("never reuses another agent's session when BROKER_AGENT changes", () => {
-    const store = fileStore(mkdtempSync(join(tmpdir(), "broker-state-")));
+    const store = fileStore(tempDir("broker-state-"));
     const { run, calls } = fakeBroker({
       prepare_git_session: ({ agent }) => pkg(`gs_${String(agent)}`, `ghs_${String(agent)}`),
       refresh_git_session: ({ session_id }) =>
@@ -380,7 +378,7 @@ describe("one identity per Orca bot", () => {
   });
 
   it("remembers the answer briefly, but not a failure", () => {
-    const directory = mkdtempSync(join(tmpdir(), "bots-"));
+    const directory = tempDir("bots-");
     const { run, calls } = fakeOrca();
     let time = 0;
     let down = true;
