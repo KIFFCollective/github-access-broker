@@ -22,13 +22,13 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "apps": "0.0.1-beta.148",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "^7.0.2",
-    "vite-plus": "^1.10.0"
+    "typescript": "^7.1.2",
+    "vite-plus": "^1.11.0"
   },
   "engines": {
     "node": "^24.22.0 || >=26.12.0"
